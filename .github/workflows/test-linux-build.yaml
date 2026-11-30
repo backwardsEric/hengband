@@ -46,9 +46,10 @@ jobs:
           make -j$(nproc) DISTCHECK_CONFIGURE_FLAGS="${{ env.DEFAULT_CONFIGURE_OPTIONS }} --disable-pch" \
             distcheck
 
-  # Unless building 1.6.2; make distcheck will not work with the Japanese
-  # build (the preprocessing to change the source encoding modifies the source
-  # tree) so don't test that for the Japanese build.
+  # Unless building 1.6.2 or versions of 3.0 that no longer require nkf, make
+  # distcheck will not work with the Japanese build (the preprocessing to
+  # change the source encoding modifies the source tree) so don't test that
+  # for the Japanese build.
   japanese:
     name: Japanese
     runs-on: ubuntu-latest
@@ -62,13 +63,14 @@ jobs:
         with:
           submodules: true
 
-      # Requires automake, autoconf, and, unless building the 1.6.2 version,
-      # nkf.  Hengband 3 needs pkgconf or pkg-config and, if not configured
-      # with --disable-net, needs libcurl.  Install those via apt-get.
+      # Requires automake, autoconf, and, unless building the 1.6.2 version
+      # or versions of 3.0 that no longer require nkf, nkf.  Hengband 3 needs
+      # pkgconf or pkg-config and, if not configured with --disable-net, needs
+      # libcurl.  Install those via apt-get.
       - name: Install Build Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install automake autoconf pkgconf nkf libcurl4-openssl-dev
+          sudo apt-get install automake autoconf pkgconf libcurl4-openssl-dev
 
       - name: Build
         run: |
