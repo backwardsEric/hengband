@@ -15,7 +15,7 @@ jobs:
     env:
       # This will be passed to all invocations of configure for this test.
       # Could drop --disable-net if libcurl is installed.
-      DEFAULT_CONFIGURE_OPTIONS: --disable-japanese --disable-net
+      DEFAULT_CONFIGURE_OPTIONS: --disable-japanese --disable-net CXX=clang++-21
 
     steps:
       - name: Clone Project

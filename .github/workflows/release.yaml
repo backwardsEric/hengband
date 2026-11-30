@@ -161,7 +161,7 @@ jobs:
           out="${{ steps.store_config.outputs.name }}"-"${{ steps.store_config.outputs.version }}"
           echo "archive_file=${out}.tar.gz" >> $GITHUB_OUTPUT
           ./bootstrap
-          ./configure --disable-japanese --disable-net
+          ./configure --disable-japanese --disable-net CXX=clang++-21
           make -j`sysctl -n hw.activecpu` distdir
           n_name=`find . -maxdepth 1 -type d -name "${{ steps.store_config.outputs.name }}"'-*' -print | wc -l`
           name=`find . -maxdepth 1 -type d -name "${{ steps.store_config.outputs.name }}"'-*' -print`
