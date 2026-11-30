@@ -1670,7 +1670,6 @@ tl::optional<TermCellSymbol> term_what_cell(int x, int y)
  * @param n 範囲のマス数
  * @param text 加える先の文字列
  * @details 全角文字は左のマスで文字全体を加える。範囲の端で分断された全角文字や、片側のマスしか無い全角文字は空白にする。
- * そのため、内部文字コードが EUC-JP・Shift_JIS の間は n バイトを加える。
  */
 void term_win::append_text(int x, int y, int n, std::string &text) const
 {
@@ -1787,6 +1786,31 @@ errr term_keys_push(std::string_view keys)
 
     for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
         (void)term_key_push(static_cast<unsigned char>(*it));
+    }
+
+    return 0;
+}
+
+/*!
+ * @brief キー列をキューの末尾へまとめて積む
+ * @param keys 積むキー列
+ * @return 全て積めた場合0、空きが足りず1つも積まなかった場合は非0
+ * @details
+ * 打鍵と同じく、すでに積まれているキーの後に、キー列の順のまま読まれるよう積む。
+ * 意味の異なる操作を実行させないよう、全て積めない場合は1つも積まない。
+ * term_key_push() と違い NUL も拒まずにそのまま積むので、要らなければ呼び出し側で除く。
+ */
+errr term_keys_append(std::string_view keys)
+{
+    if (std::cmp_greater(keys.size(), term_key_queue_room())) {
+        return 1;
+    }
+
+    for (const auto key : keys) {
+        game_term->key_queue[game_term->key_head] = key;
+        if (++game_term->key_head == game_term->key_size) {
+            game_term->key_head = 0;
+        }
     }
 
     return 0;

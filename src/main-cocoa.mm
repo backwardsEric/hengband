@@ -20,6 +20,7 @@
 /* This is not included in angband.h in Hengband. */
 #include "system/grafmode.h"
 
+#include "autopick/autopick-pref-processor.h"
 #include "cmd-visual/cmd-draw.h"
 #include "cmd-io/cmd-save.h"
 #include "core/asking-player.h"
@@ -28,25 +29,24 @@
 #include "game-option/option-flags.h"
 #include "game-option/runtime-arguments.h"
 #include "game-option/special-options.h"
+#include "io/files-util.h"
 #include "io/input-key-acceptor.h"
+#include "locale/multibyte-char.h"
+#include "main/angband-initializer.h"
+#include "main/scene-table.h"
+#include "main/sound-definitions-table.h"
+#include "main-unix/unix-user-ids.h"
 #include "system/angband-version.h"
 #include "system/player-type-definition.h"
 #include "system/system-variables.h"
-#include "main/angband-initializer.h"
-#include "main-unix/unix-user-ids.h"
-#include "io/files-util.h"
-#include "io/input-key-acceptor.h"
-#include "world/world.h"
 #include "term/gameterm.h"
 #include "term/screen-processor.h"
 #include "term/term-color-types.h"
-#include "view/display-messages.h"
-#include "autopick/autopick-pref-processor.h"
-#include "main/scene-table.h"
-#include "main/sound-definitions-table.h"
 #include "util/angband-files.h"
 #include "util/enum-converter.h"
+#include "view/display-messages.h"
 #include "window/main-window-util.h"
+#include "world/world.h"
 
 #ifdef MACH_O_COCOA
 
@@ -122,7 +122,7 @@ static bool new_game = false;
 @class AngbandView;
 
 #ifdef JP
-static wchar_t convert_two_byte_eucjp_to_utf32_native(const char *cp);
+static wchar_t convert_utf8_to_utf32_native(const char *cp, size_t n);
 #endif
 
 /**
@@ -600,15 +600,10 @@ static int isCharNoPartial(const struct TerminalCell *c)
 
     while (i < icol + n) {
 #ifdef JP
-	if (iskanji(*g)) {
-	    if (i == icol + n - 1) {
-		/*
-		 * The second byte of the character is past the end.  Ignore
-		 * the character.
-		 */
-		break;
-	    }
-	    cellsRow[i].v.ch.glyph = convert_two_byte_eucjp_to_utf32_native(g);
+        auto mb_len = mb_char_byte_length(*g);
+
+	if (mb_len > 1) {
+	    cellsRow[i].v.ch.glyph = convert_utf8_to_utf32_native(g, mb_len);
 	    cellsRow[i].v.ch.attr = a;
 	    cellsRow[i].hscl = 2;
 	    cellsRow[i].vscl = 1;
@@ -628,7 +623,7 @@ static int isCharNoPartial(const struct TerminalCell *c)
 	    cellsRow[i].voff_d = 1;
 	    cellsRow[i].form = TERM_CELL_CHAR_PADDING;
 	    ++i;
-	    g += 2;
+	    g += mb_len;
 	} else {
 	    cellsRow[i].v.ch.glyph = *g++;
 	    cellsRow[i].v.ch.attr = a;
@@ -2442,11 +2437,7 @@ static __strong NSFont* gDefaultFont = nil;
 {
     NSMutableString *title =
 	[NSMutableString stringWithCString:angband_term_name[termIdx]
-#ifdef JP
-			 encoding:NSJapaneseEUCStringEncoding
-#else
-			 encoding:NSMacOSRomanStringEncoding
-#endif
+			 encoding:NSUTF8StringEncoding
 	];
     [title appendFormat:@" %dx%d", self.cols, self.rows];
     [[self makePrimaryWindow] setTitle:title];
@@ -3946,14 +3937,13 @@ static void record_current_savefile(void)
 
 #ifdef JP
 /**
- * Convert a two-byte EUC-JP encoded character (both *cp and (*cp + 1) are in
- * the range, 0xA1-0xFE, or *cp is 0x8E) to a UTF-32 (as a wchar_t) value in
- * the native byte ordering.
+ * Convert one mulitbyte character of n bytes encoded in UTF-8 to UTF-32 (as a
+ * wchar_t) value in the native byte ordering.
  */
-static wchar_t convert_two_byte_eucjp_to_utf32_native(const char *cp)
+static wchar_t convert_utf8_to_utf32_native(const char *cp, size_t n)
 {
-    NSString* str = [[NSString alloc] initWithBytes:cp length:2
-				      encoding:NSJapaneseEUCStringEncoding];
+    NSString* str = [[NSString alloc] initWithBytes:cp length:n
+				      encoding:NSUTF8StringEncoding];
     wchar_t result;
     UniChar first = [str characterAtIndex:0];
 
@@ -5181,11 +5171,7 @@ static void hook_plog(std::string_view str)
 	    @"Warning", @"Alert text for generic warning");
         NSString *info = [[NSString alloc] initWithBytes:str.data()
 				   length:str.size()
-#ifdef JP
-				   encoding:NSJapaneseEUCStringEncoding
-#else
-				   encoding:NSMacOSRomanStringEncoding
-#endif
+				   encoding:NSUTF8StringEncoding
 	];
 	NSAlert *alert = [[NSAlert alloc] init];
 
@@ -6053,11 +6039,7 @@ static void cocoa_file_open_hook(const std::filesystem::path &path, const FileOp
 	[windowsMenu addItem: [NSMenuItem separatorItem]];
 
 	NSString *title1 = [NSString stringWithCString:angband_term_name[0]
-#ifdef JP
-				     encoding:NSJapaneseEUCStringEncoding
-#else
-				     encoding:NSMacOSRomanStringEncoding
-#endif
+				     encoding:NSUTF8StringEncoding
 	];
 	NSMenuItem *angbandItem = [[NSMenuItem alloc] initWithTitle:title1 action: @selector(selectWindow:) keyEquivalent: @"0"];
 	[angbandItem setTarget: self];
@@ -6068,11 +6050,7 @@ static void cocoa_file_open_hook(const std::filesystem::path &path, const FileOp
 	for( NSInteger i = 1; i < ANGBAND_TERM_MAX; i++ )
 	{
 	    NSString *title = [NSString stringWithCString:angband_term_name[i]
-#ifdef JP
-					encoding:NSJapaneseEUCStringEncoding
-#else
-					encoding:NSMacOSRomanStringEncoding
-#endif
+					encoding:NSUTF8StringEncoding
 	    ];
 	    NSString *keyEquivalent =
 		[NSString stringWithFormat: @"%ld", (long)i];

@@ -2,6 +2,7 @@
 
 #include "system/angband.h"
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <tl/optional.hpp>
@@ -57,6 +58,7 @@ std::filesystem::path path_parse(const std::filesystem::path &path);
 std::filesystem::path path_build(const std::filesystem::path &path, std::string_view file);
 std::filesystem::path path_build_inheriting_legacy_name(const std::filesystem::path &path, std::string_view file);
 FILE *angband_fopen(const std::filesystem::path &path, const FileOpenMode mode, const bool is_binary = false, const FileOpenType ftype = FileOpenType::TEXT);
+std::ofstream open_ofstream(const std::filesystem::path &path, std::ios::openmode mode = std::ios::out);
 FILE *angband_fopen_temp(char *buf, int max);
 tl::optional<std::string> angband_fgets(FILE *fp, size_t n = std::string::npos);
 errr angband_fclose(FILE *fff);
@@ -70,6 +72,7 @@ tl::optional<ulong> fd_size(int fd);
 errr fd_read(int fd, char *buf, ulong n);
 errr fd_write(int fd, concptr buf, ulong n);
 errr fd_close(int fd);
-#if defined(JP) && defined(UTF8)
+// Windows のファイル名は UTF-16 で、旧版 (Shift_JIS) と同じ名前になるので、旧名のファイルを付け替えない
+#if defined(JP) && !defined(_WIN32)
 tl::optional<std::filesystem::path> rename_legacy_named_file(const std::filesystem::path &path);
 #endif

@@ -104,8 +104,8 @@ std::string BaseitemDefinition::stripped_name() const
             offset++;
         }
 
-        // 末尾のバイトが多バイト文字の後続のバイトなら、'~' や '#' と同じ値でも取り除かない。
-        // 後続のバイトは先頭バイトと同じ範囲の値もとるため、文字の境界は先頭から数えて求める
+        // 末尾のバイトが多バイト文字の途中なら、'~' や '#' と同じ値でも取り除かない。
+        // 文字の長さは先頭バイトだけで決まり、不正な並びでは ASCII のバイトも文字の途中になりうるので、文字の境界は先頭から数えて求める
         const auto ends_with_trail_byte = !is_mb_char_boundary(token, endpos - 1);
         if (!ends_with_trail_byte && (token[endpos - 1] == '~' || token[endpos - 1] == '#')) {
             endpos--;
@@ -132,20 +132,12 @@ bool BaseitemDefinition::order_cost(const BaseitemDefinition &other) const
  */
 void BaseitemDefinition::decide_easy_know()
 {
+    if (this->bi_key.is_spell_book()) {
+        this->easy_know = true;
+        return;
+    }
+
     switch (this->bi_key.tval()) {
-    case ItemKindType::LIFE_BOOK:
-    case ItemKindType::SORCERY_BOOK:
-    case ItemKindType::NATURE_BOOK:
-    case ItemKindType::CHAOS_BOOK:
-    case ItemKindType::DEATH_BOOK:
-    case ItemKindType::TRUMP_BOOK:
-    case ItemKindType::ARCANE_BOOK:
-    case ItemKindType::CRAFT_BOOK:
-    case ItemKindType::DEMON_BOOK:
-    case ItemKindType::CRUSADE_BOOK:
-    case ItemKindType::MUSIC_BOOK:
-    case ItemKindType::HISSATSU_BOOK:
-    case ItemKindType::HEX_BOOK:
     case ItemKindType::FLASK:
     case ItemKindType::JUNK:
     case ItemKindType::BOTTLE:

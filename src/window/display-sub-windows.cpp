@@ -6,7 +6,6 @@
 #include "inventory/inventory-describer.h"
 #include "inventory/inventory-slot-types.h"
 #include "inventory/inventory-util.h"
-#include "locale/japanese.h"
 #include "locale/multibyte-char.h"
 #include "lore/monster-lore-snapshot.h"
 #include "main/sound-of-music.h"
@@ -24,7 +23,6 @@
 #include "player/player-realm.h"
 #include "player/player-spell-status.h"
 #include "player/player-status-flags.h"
-#include "player/player-status-table.h"
 #include "player/player-status.h"
 #include "spell/spells-execution.h"
 #include "system/baseitem/baseitem-service.h"
@@ -51,6 +49,7 @@
 #include "view/display-map.h"
 #include "view/display-messages.h"
 #include "view/display-player.h"
+#include "view/display-util.h"
 #include "view/map-info-cache.h"
 #include "view/object-describer.h"
 #include "window/main-window-equipments.h"
@@ -368,9 +367,7 @@ static void display_equipment(PlayerType *player_ptr, const ItemTester &item_tes
 
         term_putstr(cur_col, cur_row, -1, attr, item_name);
         if (show_weights) {
-            int wgt = item.weight * item.number;
-            tmp_val = fmt::format(_("{:3}.{:1} kg", "{:3}.{:1} lb"), _(lb_to_kg_integer(wgt), wgt / 10), _(lb_to_kg_fraction(wgt), wgt % 10));
-            prt(tmp_val, cur_row, wid - (show_labels ? 28 : 9));
+            prt(format_item_weight(item.weight * item.number), cur_row, wid - (show_labels ? 28 : 9));
         }
 
         if (show_labels) {
@@ -845,9 +842,7 @@ static void display_spell_list(PlayerType *player_ptr)
     }
 
     if (pc.has_listed_magics()) {
-        PERCENTAGE minfail = 0;
         PLAYER_LEVEL plev = player_ptr->lev;
-        PERCENTAGE chance = 0;
         MindKindType use_mind;
         bool use_hp = false;
 
@@ -883,40 +878,24 @@ static void display_spell_list(PlayerType *player_ptr)
 
         const auto &mind_power = mind_powers[enum2i(use_mind)];
         for (int i = 0; i < std::ssize(mind_power.info); i++) {
-            byte a = TERM_WHITE;
             const auto &spell = mind_power.info[i];
             if (spell.min_lev > plev) {
                 break;
             }
 
-            chance = spell.fail;
-            chance -= 3 * (player_ptr->lev - spell.min_lev);
-            chance -= 3 * (adj_mag_stat[player_ptr->stat_index[mp_ptr->spell_stat]] - 1);
+            const auto [chance, mana_cost] = calc_mind_power_chance(player_ptr, use_mind, i);
+            byte a = TERM_WHITE;
             if (!use_hp) {
-                if (spell.mana_cost > player_ptr->csp) {
-                    chance += 5 * (spell.mana_cost - player_ptr->csp);
+                if (mana_cost > player_ptr->csp) {
                     a = TERM_ORANGE;
                 }
-            } else {
-                if (spell.mana_cost > player_ptr->chp) {
-                    chance += 100;
-                    a = TERM_RED;
-                }
-            }
-
-            minfail = adj_mag_fail[player_ptr->stat_index[mp_ptr->spell_stat]];
-            if (chance < minfail) {
-                chance = minfail;
-            }
-
-            chance += player_ptr->effects()->stun().get_magic_chance_penalty();
-            if (chance > 95) {
-                chance = 95;
+            } else if (mana_cost > player_ptr->chp) {
+                a = TERM_RED;
             }
 
             const auto comment = mindcraft_info(player_ptr, use_mind, i);
             constexpr auto fmt = "  {:c}) {:<30}{:2} {:4} {:3}%{}";
-            term_putstr(x, y + i + 1, -1, a, fmt::format(fmt, I2A(i), spell.name, spell.min_lev, spell.mana_cost, chance, comment));
+            term_putstr(x, y + i + 1, -1, a, fmt::format(fmt, I2A(i), spell.name, spell.min_lev, mana_cost, chance, comment));
         }
 
         return;

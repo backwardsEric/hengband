@@ -4,25 +4,19 @@
  */
 
 #include "locale/character-encoding.h"
-#include <range/v3/algorithm.hpp>
-
-#if defined(UTF8) && defined(_WIN32)
-#error "The UTF-8 internal encoding is not supported on Windows yet"
-#endif
+#include <algorithm>
 
 #ifdef JP
 #include "system/angband.h"
 #include "view/display-messages.h"
-#include <algorithm>
-#include <vector>
+#include <array>
+#include <utility>
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
 #else
-#include <array>
 #include <cerrno>
 #include <iconv.h>
-#include <utility>
 #endif
 #endif
 
@@ -87,7 +81,7 @@ int utf8_next_char_byte_length(std::string_view str)
     const auto trailing_bytes = str.substr(2, static_cast<size_t>(length - 2));
     const auto is_valid_trailing_byte = [](unsigned char c) { return (c & 0xc0) == 0x80; };
 
-    return ranges::all_of(trailing_bytes, is_valid_trailing_byte) ? length : 0;
+    return std::ranges::all_of(trailing_bytes, is_valid_trailing_byte) ? length : 0;
 }
 
 /*!
@@ -114,82 +108,6 @@ bool is_utf8_str(std::string_view str)
 
 #ifdef JP
 
-/*!
- * @brief 文字コードをSJISからEUCに変換する / Convert SJIS string to EUC string
- * @details 上位ビットの立ったバイトはすべて2バイト文字の1バイト目として扱い、JIS X 0208 の文字だけを変換できる。
- *          半角カナ (1バイトの A1-DF) と、1バイト目が F0 以上の文字 (ユーザー定義文字・IBM 拡張文字) は正しく変換できない。
- * @param str 変換する文字列のポインタ
- */
-void sjis2euc(char *str)
-{
-    int i;
-    unsigned char c1, c2;
-
-    int len = strlen(str);
-
-    std::vector<char> tmp(len + 1);
-
-    for (i = 0; i < len; i++) {
-        c1 = str[i];
-        if (c1 & 0x80) {
-            i++;
-            c2 = str[i];
-            if (c2 >= 0x9f) {
-                c1 = c1 * 2 - (c1 >= 0xe0 ? 0xe0 : 0x60);
-                c2 += 2;
-            } else {
-                c1 = c1 * 2 - (c1 >= 0xe0 ? 0xe1 : 0x61);
-                c2 += 0x60 + (c2 < 0x7f);
-            }
-            tmp[i - 1] = c1;
-            tmp[i] = c2;
-        } else {
-            tmp[i] = c1;
-        }
-    }
-    tmp[len] = 0;
-    strcpy(str, tmp.data());
-}
-
-/*!
- * @brief 文字コードをEUCからSJISに変換する / Convert EUC string to SJIS string
- * @details 上位ビットの立ったバイトはすべて2バイト文字の1バイト目として扱い、JIS X 0208 の文字だけを変換できる。
- *          半角カナ (8E xx) と JIS X 0212 の文字 (8F xx xx) は正しく変換できない。
- * @param str 変換する文字列のポインタ
- */
-void euc2sjis(char *str)
-{
-    int i;
-    unsigned char c1, c2;
-
-    int len = strlen(str);
-
-    std::vector<char> tmp(len + 1);
-
-    for (i = 0; i < len; i++) {
-        c1 = str[i];
-        if (c1 & 0x80) {
-            i++;
-            c2 = str[i];
-            if (c1 % 2) {
-                c1 = (c1 >> 1) + (c1 < 0xdf ? 0x31 : 0x71);
-                c2 -= 0x60 + (c2 < 0xe0);
-            } else {
-                c1 = (c1 >> 1) + (c1 < 0xdf ? 0x30 : 0x70);
-                c2 -= 2;
-            }
-
-            tmp[i - 1] = c1;
-            tmp[i] = c2;
-        } else {
-            tmp[i] = c1;
-        }
-    }
-    tmp[len] = 0;
-    strcpy(str, tmp.data());
-}
-
-#if defined(EUC) || defined(UTF8)
 namespace {
 /*!
  * @brief 文字列の中の文字を、対応表に従ってすべて置き換える
@@ -205,19 +123,262 @@ void replace_characters(std::string &str, const std::array<std::pair<std::string
         }
     }
 }
+
+#ifdef _WIN32
+/*!
+ * @brief 文字列を UTF-16 に変換する (Windows 版)
+ * @param str 変換元の文字列
+ * @param code_page 変換元のコードページ (CP_UTF8、932 など)
+ * @param flags MultiByteToWideChar() に渡すフラグ。MB_ERR_INVALID_CHARS なら、読めないバイトがあれば失敗とする
+ * @return UTF-16 に変換した文字列。変換に失敗した場合は tl::nullopt
+ */
+tl::optional<std::wstring> to_utf16(std::string_view str, UINT code_page, DWORD flags)
+{
+    // 長さ 0 を渡すと MultiByteToWideChar() が失敗するので、空文字列はそのまま返す
+    if (str.empty()) {
+        return std::wstring();
+    }
+
+    const auto str_len = static_cast<int>(str.length());
+    const auto utf16_len = MultiByteToWideChar(code_page, flags, str.data(), str_len, nullptr, 0);
+    if (utf16_len == 0) {
+        return tl::nullopt;
+    }
+
+    std::wstring utf16_str(utf16_len, L'\0');
+    MultiByteToWideChar(code_page, flags, str.data(), str_len, utf16_str.data(), utf16_len);
+    return utf16_str;
+}
+
+/*!
+ * @brief UTF-16 の文字列を変換する (Windows 版)
+ * @param str 変換元の文字列
+ * @param code_page 変換先のコードページ (CP_UTF8、932 など)
+ * @param flags WideCharToMultiByte() に渡すフラグ
+ * @param used_default_char 変換できない文字を既定の文字 ('?') にしたかを受け取る変数。不要なときと CP_UTF8 のときは nullptr
+ * @return 変換した文字列。変換に失敗した場合は tl::nullopt
+ */
+tl::optional<std::string> from_utf16(std::wstring_view str, UINT code_page, DWORD flags, BOOL *used_default_char)
+{
+    if (str.empty()) {
+        return std::string();
+    }
+
+    const auto str_len = static_cast<int>(str.length());
+    const auto converted_len = WideCharToMultiByte(code_page, flags, str.data(), str_len, nullptr, 0, nullptr, used_default_char);
+    if (converted_len == 0) {
+        return tl::nullopt;
+    }
+
+    std::string converted(converted_len, '\0');
+    WideCharToMultiByte(code_page, flags, str.data(), str_len, converted.data(), converted_len, nullptr, used_default_char);
+    return converted;
+}
+
+/*!
+ * @brief Windows で EUC-JP の変換に使うコードページ
+ * @details EUC-JP-MS に当たる 51932 は MultiByteToWideChar() で使えないので、20932 を使う。
+ * 20932 は EUC-JP-MS と同じく NEC 特殊文字 (AD A1 の ① など) とユーザー定義文字を読めるが、JIS X 0212 の文字 (8F xx xx) は読めない。
+ * 全角チルダなど EUC-JP-MS と対応の違う文字は、iconv の EUC-JP と同じく JIS の対応で変換する。
+ */
+constexpr UINT EUC_JP_CODE_PAGE = 20932;
+constexpr UINT SHIFT_JIS_CODE_PAGE = 932; //!< Windows で Shift_JIS の変換に使うコードページ (CP932)
+#endif
+
+/*!
+ * @brief 旧版の EUC-JP の文字列に現れない、読めないバイトを '?' に置き換える
+ * @param str 置き換える文字列
+ * @param replace_invalid 読めないバイトを置き換えるか
+ * @return 読めないバイトが無いか、置き換えたら true。置き換えずに読めないバイトを見つけたら false
+ * @details glibc の iconv と Windows の 20932 は EUC-JP の 80-A0 (8E・8F を除く) と FF を C1 制御文字などとして通すが、
+ * 旧版の EUC-JP の文字列には現れないので、読めないバイトとする
+ */
+bool replace_invalid_euc_bytes(std::string &str, bool replace_invalid)
+{
+    for (auto &c : str) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (((byte >= 0x80) && (byte <= 0xa0) && (byte != 0x8e) && (byte != 0x8f)) || (byte == 0xff)) {
+            if (!replace_invalid) {
+                return false;
+            }
+
+            c = '?';
+        }
+    }
+
+    return true;
+}
+
+/*!
+ * @brief 旧版の文字コードの文字の、先頭バイトの後ろのバイトがどれも文字の続きとして読めるかを返す
+ * @param chr 文字 (legacy_lead_byte_length() のバイト数で切り出したもの。文字列の末尾で欠けていれば短い。空でないこと)
+ * @param encoding chr の文字コード (EUC-JP か Shift_JIS)
+ * @return 続きとして読めないバイトが無ければ true
+ * @details 続きとして読めるのは、EUC-JP では 8E (半角カナ) の後ろが A1-DF、ほかの先頭バイト (A1-FE・8F) の後ろが A1-FE、
+ * Shift_JIS では 40-FC (7F を除く) である。
+ */
+bool has_legacy_trail_bytes(std::string_view chr, CharacterEncoding encoding)
+{
+    const auto lead = static_cast<unsigned char>(chr.front());
+    const auto is_trail_byte = [lead, encoding](char c) {
+        const int trail = static_cast<unsigned char>(c);
+        if (encoding == CharacterEncoding::SHIFT_JIS) {
+            return (trail >= 0x40) && (trail <= 0xfc) && (trail != 0x7f);
+        }
+
+        const auto trail_max = (lead == 0x8e) ? 0xdf : 0xfe;
+        return (trail >= 0xa1) && (trail <= trail_max);
+    };
+    return std::ranges::all_of(chr.substr(1), is_trail_byte);
+}
+
+/*!
+ * @brief 読めない文字を '?' に置き換えるときに、1 つの '?' にするバイト数を返す
+ * @param str 文字列
+ * @param pos 読めない文字の位置 (文字の境界)
+ * @param encoding str の文字コード (EUC-JP か Shift_JIS)
+ * @return 先頭バイトと続きのバイトの形がそろった文字 (文字が割り当てられていないものなど) なら文字のバイト数、そうでなければ 1
+ * @details 形のそろった文字を先頭の 1 バイトだけ置き換えると、残りのバイトを次の文字と組んで別の文字として読んでしまうので、
+ * 文字全体を 1 つの '?' にする。続きのバイトとして読めないバイトがある並びや末尾で欠けた文字は、
+ * 続くバイトが別の文字の先頭のこともあるので、先頭の 1 バイトだけを置き換える。
+ */
+size_t unreadable_char_length(std::string_view str, size_t pos, CharacterEncoding encoding)
+{
+    const auto char_len = legacy_lead_byte_length(str[pos], encoding);
+    if ((char_len == 1) || (pos + char_len > str.length())) {
+        return 1;
+    }
+
+    return has_legacy_trail_bytes(str.substr(pos, char_len), encoding) ? char_len : 1;
+}
+
+#ifndef _WIN32
+/*!
+ * @brief EUC-JP の文字列で、先頭バイトの後ろに文字の続きとして読めないバイトが続く位置を探す
+ * @param str 探す文字列
+ * @param pos 探し始める位置 (文字の境界)
+ * @return 見つけた先頭バイトの位置と true。見つからなければ、探し終えた位置 (文字の境界) と false
+ * @details 続きとして読めるバイトは has_legacy_trail_bytes() を参照。
+ * glibc の iconv はこの並びを読めないとするが、macOS の iconv は 2 バイト目が A1 未満の並び (C6 3A など) や
+ * 8F の後ろの ASCII を別の文字として読んでしまうので、iconv に渡す前に見つける。
+ * 文字列の末尾で欠けた文字は iconv が読めないとするので、ここでは扱わない。
+ * 読めないバイトの後ろから探し直すたびに残り全体を探さないよう、一度に探すのは 256 バイトほどにする。
+ */
+std::pair<size_t, bool> find_broken_euc_char(std::string_view str, size_t pos)
+{
+    constexpr size_t SEARCH_LENGTH = 256;
+    const auto search_end = std::min(str.length(), pos + SEARCH_LENGTH);
+    while (pos < search_end) {
+        const auto char_len = std::min(legacy_lead_byte_length(str[pos], CharacterEncoding::EUC_JP), str.length() - pos);
+        if (!has_legacy_trail_bytes(str.substr(pos, char_len), CharacterEncoding::EUC_JP)) {
+            return { pos, true };
+        }
+
+        pos += char_len;
+    }
+
+    return { pos, false };
 }
 #endif
 
-#ifdef UTF8
-namespace {
+#ifdef _WIN32
+/*!
+ * @brief 旧版のデータの文字を、Windows のコードページで変換せずに読めない文字とするかを返す
+ * @param chr 文字 (legacy_lead_byte_length() のバイト数で切り出したもの。文字列の末尾で欠けていれば短い)
+ * @param encoding chr の文字コード (EUC-JP か Shift_JIS)
+ * @return iconv の版と同じく読めない文字とするなら true
+ * @details MB_ERR_INVALID_CHARS を付けても、20932 は 8F を U+008F に、2 バイト目が 21-7E の 2 バイトを JIS X 0212 の文字に、
+ * CP932 は 80 を U+0080 に変換してしまう。iconv ではどれも読めない。
+ * また、20932 は iconv で読める JIS X 0212 の文字 (8F xx xx) を読めない。
+ */
+bool is_unreadable_legacy_char(std::string_view chr, CharacterEncoding encoding)
+{
+    const auto lead = static_cast<unsigned char>(chr.front());
+    if (encoding == CharacterEncoding::SHIFT_JIS) {
+        return lead == 0x80;
+    }
+
+    return (lead == 0x8f) || ((chr.length() == 2) && (static_cast<unsigned char>(chr[1]) < 0xa1));
+}
+
+/*!
+ * @brief 旧版のデータの文字列を UTF-8 に変換する (Windows 版)
+ * @param str 変換する文字列
+ * @param encoding str の文字コード (EUC-JP か Shift_JIS)
+ * @param replace_invalid 読めない文字・バイトを '?' に置き換えて変換を続けるか
+ * @return UTF-8 に変換した文字列。変換に失敗した場合は tl::nullopt
+ * @details 旧版の EUC-JP は文字列リテラルを euc-jp-ms で変換してビルドしていたので、EUC-JP-MS で読んだ文字にする。
+ * 読めない文字は、iconv の版と同じく '?' にして、その後ろから変換を続ける (unreadable_char_length() を参照)。
+ * ただし、iconv で読める JIS X 0212 の文字 (8F xx xx) を 20932 は読めないので、'?' になる。
+ */
+tl::optional<std::string> legacy_to_utf8(std::string_view str, CharacterEncoding encoding, bool replace_invalid)
+{
+    std::string input(str);
+    const auto is_euc = encoding == CharacterEncoding::EUC_JP;
+    if (is_euc && !replace_invalid_euc_bytes(input, replace_invalid)) {
+        return tl::nullopt;
+    }
+
+    const auto code_page = is_euc ? EUC_JP_CODE_PAGE : SHIFT_JIS_CODE_PAGE;
+    const auto convert = [code_page](std::string_view s) -> tl::optional<std::string> {
+        const auto utf16 = to_utf16(s, code_page, MB_ERR_INVALID_CHARS);
+        if (!utf16) {
+            return tl::nullopt;
+        }
+
+        return from_utf16(*utf16, CP_UTF8, 0, nullptr);
+    };
+
+    // pos から始まる 1 文字 (文字列の末尾で欠けていれば、残りのバイト)
+    const std::string_view input_view(input);
+    const auto char_at = [input_view, encoding](size_t pos) { return input_view.substr(pos, legacy_lead_byte_length(input_view[pos], encoding)); };
+
+    // iconv の版と読める文字が違う並びがあれば、まとめて変換せずに、読めない文字として扱う
+    auto has_unreadable_char = false;
+    for (size_t pos = 0; !has_unreadable_char && (pos < input_view.length());) {
+        const auto chr = char_at(pos);
+        has_unreadable_char = is_unreadable_legacy_char(chr, encoding);
+        pos += chr.length();
+    }
+
+    auto utf8 = has_unreadable_char ? tl::nullopt : convert(input);
+    if (!utf8) {
+        if (!replace_invalid) {
+            return tl::nullopt;
+        }
+
+        // 読めない文字があれば、1 文字ずつ変換する
+        utf8 = std::string();
+        for (size_t pos = 0; pos < input_view.length();) {
+            const auto chr = char_at(pos);
+            const auto converted = is_unreadable_legacy_char(chr, encoding) ? tl::nullopt : convert(chr);
+            if (converted) {
+                utf8->append(*converted);
+                pos += chr.length();
+                continue;
+            }
+
+            utf8->push_back('?');
+            pos += unreadable_char_length(input_view, pos, encoding);
+        }
+    }
+
+    if (is_euc) {
+        normalize_to_ms_characters(*utf8);
+    }
+
+    return utf8;
+}
+#else
 /*!
  * @brief 旧版のデータの文字列を、iconv で UTF-8 に変換する
  * @param str 変換する文字列
  * @param encoding str の文字コード (EUC-JP か Shift_JIS)
- * @param replace_invalid 読めないバイトを '?' に置き換えて変換を続けるか
+ * @param replace_invalid 読めない文字・バイトを '?' に置き換えて変換を続けるか
  * @return UTF-8 に変換した文字列。変換に失敗した場合は tl::nullopt
  * @details 旧版の EUC-JP は文字列リテラルを euc-jp-ms で変換してビルドしていたので、使えれば EUC-JP-MS として読む。
  * 使えずに EUC-JP として読んだときは、全角チルダなど EUC-JP-MS と対応の違う文字を、EUC-JP-MS で読んだ文字に戻す。
+ * 読めない文字は '?' にして、その後ろから変換を続ける (unreadable_char_length() を参照)。
  */
 tl::optional<std::string> legacy_to_utf8(std::string_view str, CharacterEncoding encoding, bool replace_invalid)
 {
@@ -241,19 +402,9 @@ tl::optional<std::string> legacy_to_utf8(std::string_view str, CharacterEncoding
         return tl::nullopt;
     }
 
-    // glibc の iconv は EUC-JP の 80-A0 (8E・8F を除く) と FF を C1 制御文字などとして通すが、旧版の EUC-JP の文字列には現れないので、読めないバイトとする
     std::string input(str);
-    if (encoding == CharacterEncoding::EUC_JP) {
-        for (auto &c : input) {
-            const auto byte = static_cast<unsigned char>(c);
-            if (((byte >= 0x80) && (byte <= 0xa0) && (byte != 0x8e) && (byte != 0x8f)) || (byte == 0xff)) {
-                if (!replace_invalid) {
-                    return tl::nullopt;
-                }
-
-                c = '?';
-            }
-        }
+    if ((encoding == CharacterEncoding::EUC_JP) && !replace_invalid_euc_bytes(input, replace_invalid)) {
+        return tl::nullopt;
     }
 
     // どちらの文字コードでも、1 バイトあたり UTF-8 で 3 バイト以下になる (Shift_JIS の半角カナは 1 バイトが 3 バイトになる)
@@ -263,39 +414,47 @@ tl::optional<std::string> legacy_to_utf8(std::string_view str, CharacterEncoding
     char *in = input.data();
     char *out = utf8.data();
     while (inlen_left > 0) {
+        // EUC-JP は、続きとして読めないバイトが続く先頭バイトの手前までを変換する。
+        // iconv が読めないバイトの次から読み直した位置から探し直すので、iconv と同じ文字の境界で探せる
+        const auto pos = static_cast<size_t>(in - input.data());
+        const auto [chunk_end, is_broken] = (encoding == CharacterEncoding::EUC_JP) ? find_broken_euc_char(input, pos) : std::make_pair(input.length(), false);
+        const auto chunk_len = chunk_end - pos;
+        auto chunk_left = chunk_len;
+
         // 前の呼び出しや前の読めないバイトで途中になった変換の状態を引き継がないよう、初期状態に戻す
         iconv(cd, nullptr, nullptr, nullptr, nullptr);
-        if (iconv(cd, &in, &inlen_left, &out, &outlen_left) != static_cast<size_t>(-1)) {
+        const auto is_converted = iconv(cd, &in, &chunk_left, &out, &outlen_left) != static_cast<size_t>(-1);
+        inlen_left -= chunk_len - chunk_left;
+        if (inlen_left == 0) {
             break;
         }
 
-        // 不正な並び (EILSEQ) と末尾で欠けた文字 (EINVAL) は、置き換えるなら 1 バイトを '?' にして次のバイトから続ける
-        if (!replace_invalid || (errno == E2BIG)) {
+        // 探した範囲を読めないバイトなしで変換できたら、続きを探す
+        if (is_converted && !is_broken) {
+            continue;
+        }
+
+        // 読めない文字 (EILSEQ)、末尾で欠けた文字 (EINVAL)、続きとして読めないバイトが続く先頭バイトは、
+        // 置き換えるなら '?' にして、その後ろから続ける (unreadable_char_length() を参照)
+        if (!replace_invalid || (!is_converted && (errno == E2BIG))) {
             return tl::nullopt;
         }
 
+        const auto skip_len = unreadable_char_length(input, static_cast<size_t>(in - input.data()), encoding);
         *out++ = '?';
         outlen_left--;
-        in++;
-        inlen_left--;
+        in += skip_len;
+        inlen_left -= skip_len;
     }
 
     utf8.resize(utf8.length() - outlen_left);
     if ((encoding == CharacterEncoding::EUC_JP) && !is_euc_jp_ms) {
-        // EUC-JP と EUC-JP-MS で対応する文字が違うもの (EUC-JP で読んだ文字, EUC-JP-MS で読んだ文字)
-        constexpr std::array<std::pair<std::string_view, std::string_view>, 6> JIS_TO_MS_CHARACTERS = { {
-            { "\xe3\x80\x9c", "\xef\xbd\x9e" }, /* A1C1: WAVE DASH -> FULLWIDTH TILDE (波ダッシュ → 全角チルダ) */
-            { "\xe2\x80\x96", "\xe2\x88\xa5" }, /* A1C2: DOUBLE VERTICAL LINE -> PARALLEL TO (双柱 → 平行) */
-            { "\xe2\x88\x92", "\xef\xbc\x8d" }, /* A1DD: MINUS SIGN -> FULLWIDTH HYPHEN-MINUS (マイナス記号 → 全角ハイフンマイナス) */
-            { "\xc2\xa2", "\xef\xbf\xa0" }, /* A1F1: CENT SIGN -> FULLWIDTH CENT SIGN (セント記号 → 全角のセント記号) */
-            { "\xc2\xa3", "\xef\xbf\xa1" }, /* A1F2: POUND SIGN -> FULLWIDTH POUND SIGN (ポンド記号 → 全角のポンド記号) */
-            { "\xc2\xac", "\xef\xbf\xa2" }, /* A2CC: NOT SIGN -> FULLWIDTH NOT SIGN (否定記号 → 全角の否定記号) */
-        } };
-        replace_characters(utf8, JIS_TO_MS_CHARACTERS);
+        normalize_to_ms_characters(utf8);
     }
 
     return utf8;
 }
+#endif
 
 /*!
  * @brief UTF-8 として読めないバイトを '?' に置き換える
@@ -321,7 +480,48 @@ std::string replace_invalid_utf8(std::string_view str)
     return replaced;
 }
 }
-#endif
+
+/*!
+ * @brief EUC-JP-MS (CP932) と EUC-JP で対応が違う文字を、EUC-JP-MS で読んだ文字にそろえる
+ * @param utf8 UTF-8 の文字列
+ * @details 同梱のデータは EUC-JP-MS (CP932) で読んだ文字 (全角チルダ「～」・全角ハイフンマイナス「－」など) で書かれている。
+ * 旧版の EUC-JP・Shift_JIS では対応する文字 (波ダッシュ「〜」・マイナス記号「−」など) と同じバイト列だったので区別が無かったが、
+ * UTF-8 では別の文字になる。旧版の EUC-JP を EUC-JP として読んだ文字列や、IME・エディタが入れた文字列をデータと一致させるためにそろえる。
+ */
+void normalize_to_ms_characters(std::string &utf8)
+{
+    // EUC-JP と EUC-JP-MS で対応する文字が違うもの (EUC-JP で読んだ文字, EUC-JP-MS で読んだ文字)
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 6> JIS_TO_MS_CHARACTERS = { {
+        { "\xe3\x80\x9c", "\xef\xbd\x9e" }, /* A1C1: WAVE DASH -> FULLWIDTH TILDE (波ダッシュ → 全角チルダ) */
+        { "\xe2\x80\x96", "\xe2\x88\xa5" }, /* A1C2: DOUBLE VERTICAL LINE -> PARALLEL TO (双柱 → 平行) */
+        { "\xe2\x88\x92", "\xef\xbc\x8d" }, /* A1DD: MINUS SIGN -> FULLWIDTH HYPHEN-MINUS (マイナス記号 → 全角ハイフンマイナス) */
+        { "\xc2\xa2", "\xef\xbf\xa0" }, /* A1F1: CENT SIGN -> FULLWIDTH CENT SIGN (セント記号 → 全角のセント記号) */
+        { "\xc2\xa3", "\xef\xbf\xa1" }, /* A1F2: POUND SIGN -> FULLWIDTH POUND SIGN (ポンド記号 → 全角のポンド記号) */
+        { "\xc2\xac", "\xef\xbf\xa2" }, /* A2CC: NOT SIGN -> FULLWIDTH NOT SIGN (否定記号 → 全角の否定記号) */
+    } };
+    replace_characters(utf8, JIS_TO_MS_CHARACTERS);
+}
+
+/*!
+ * @brief 旧版の文字コードの文字の先頭バイトから、その文字のバイト数を返す
+ * @param lead 文字の先頭バイト
+ * @param encoding 文字コード (EUC-JP か Shift_JIS)
+ * @return 文字のバイト数。2 バイト目以降が正しいかは確かめない
+ */
+size_t legacy_lead_byte_length(char lead, CharacterEncoding encoding)
+{
+    const auto byte = static_cast<unsigned char>(lead);
+    if (encoding == CharacterEncoding::SHIFT_JIS) {
+        return (((byte >= 0x81) && (byte <= 0x9f)) || ((byte >= 0xe0) && (byte <= 0xfc))) ? 2 : 1;
+    }
+
+    if (byte == 0x8f) {
+        return 3;
+    }
+
+    // 2 バイトの文字 (JIS X 0208) と半角カナ (8E xx)
+    return (((byte >= 0xa1) && (byte <= 0xfe)) || (byte == 0x8e)) ? 2 : 1;
+}
 
 /*!
  * @brief 旧版のデータの文字列の文字コード (EUC-JP か Shift_JIS か) を推定する
@@ -330,6 +530,9 @@ std::string replace_invalid_utf8(std::string_view str)
  *         ASCII と EUC-JP/Shift_JIS のどちらとも解釈できる文字のみの文字列や、壊れた文字列など、
  *         文字コードを判定できなかった場合は UNKNOWN
  *         (ASCII は判定に使わないので US_ASCII を返すことはない)
+ * @details Shift_JIS の半角カナ (A1-DF の 1 バイト) を 1 バイトの文字として扱わず、次のバイトと組にして読むので、
+ * 半角カナを含む Shift_JIS の文字列は、EUC-JP と推定するか、推定できない (UNKNOWN)。Shift_JIS とは推定しない。
+ * 旧版のデータで半角カナはまれなので、推定のしかたは改めていない。
  */
 CharacterEncoding guess_legacy_encoding(std::string_view str)
 {
@@ -348,8 +551,8 @@ CharacterEncoding guess_legacy_encoding(std::string_view str)
         const auto c2 = (i < str.size()) ? static_cast<unsigned char>(str[i]) : static_cast<unsigned char>(0);
 
         /*
-         * Shift_JIS の1バイト目 F0-FC (ユーザー定義文字・IBM 拡張文字) は sjis2euc() で
-         * EUC-JP に変換できない (1バイト目が 0x00 や制御文字になる) ため、Shift_JIS とはみなさない。
+         * Shift_JIS の1バイト目 F0-FC (ユーザー定義文字・IBM 拡張文字) は、内部の文字コードが EUC-JP だった旧版が
+         * Shift_JIS のデータを読むのに使っていた変換で EUC-JP にできなかった (1バイト目が 0x00 や制御文字になる) ため、Shift_JIS とはみなさない。
          * EUC-JP の1バイト目 F5-FE には JIS X 0208 の文字が無いため、EUC-JP ともみなさない。
          * これで、髙 (FB FC) などの IBM 拡張文字を EUC-JP と誤判定しなくなる。
          */
@@ -388,12 +591,10 @@ CharacterEncoding guess_legacy_encoding(std::string_view str)
  * @param str 変換する文字列
  * @param encoding str の文字コード (guess_legacy_encoding() で推定したものなど)
  * @return 内部の文字コードに変換した文字列。encoding が EUC-JP・Shift_JIS のどちらでもないときは、変換せずに返す
- * @details 内部の文字コードが EUC-JP・Shift_JIS のときは、2 バイトの文字を 2 バイトに置き換えるだけなので、長さは変わらない。
- * 内部の文字コードが UTF-8 のときは、変換に失敗すると tl::nullopt を返す。
+ * @details 変換に失敗すると tl::nullopt を返す。
  */
 tl::optional<std::string> legacy_to_sys(std::string_view str, CharacterEncoding encoding)
 {
-#ifdef UTF8
     switch (encoding) {
     case CharacterEncoding::EUC_JP:
     case CharacterEncoding::SHIFT_JIS:
@@ -401,26 +602,6 @@ tl::optional<std::string> legacy_to_sys(std::string_view str, CharacterEncoding 
     default:
         return std::string(str);
     }
-#else
-    std::string converted(str);
-    switch (encoding) {
-#ifdef EUC
-    case CharacterEncoding::SHIFT_JIS:
-        sjis2euc(converted.data());
-        break;
-#endif
-
-#ifdef SJIS
-    case CharacterEncoding::EUC_JP:
-        euc2sjis(converted.data());
-        break;
-#endif
-    default:
-        break;
-    }
-
-    return converted;
-#endif
 }
 
 /*!
@@ -428,70 +609,32 @@ tl::optional<std::string> legacy_to_sys(std::string_view str, CharacterEncoding 
  * @param str 変換する文字列
  * @param encoding str の文字コード (guess_legacy_encoding() で推定したものなど)
  * @return 内部の文字コードに変換した文字列
- * @details 内部の文字コードが UTF-8 のときは、読めないバイト (末尾で欠けた文字など) を '?' に置き換える。
- * encoding が UNKNOWN なら、旧版の Unix 版の文字コード (EUC-JP) として読む (EUC-JP の構成が、推定できない文字列を内部の文字コードのまま扱うのと同じ)。
+ * @details 読めない文字・バイト (末尾で欠けた文字など) を '?' に置き換える。
+ * 先頭バイトと続きのバイトの形がそろった読めない文字 (文字が割り当てられていないものなど) は、文字全体を 1 つの '?' にする。
+ * encoding が UNKNOWN なら、旧版の内部の文字コード (LEGACY_CHARACTER_ENCODING。Windows 版は Shift_JIS、Unix 系は EUC-JP) として読む
+ * (旧版が、推定できない文字列を内部の文字コードのまま扱っていたのと同じ)。
  * US_ASCII・UTF_8 なら、UTF-8 として読めないバイトを '?' に置き換える。
- * 内部の文字コードが EUC-JP・Shift_JIS のときは legacy_to_sys() と同じで、置き換えない。
- * ただし UTF_8 (内部の文字コードを UTF-8 にした構成で書いたセーブ) は、UTF-8 から変換し、内部の文字コードに無い文字と読めないバイトは '?' に置き換える。
  */
 std::string legacy_to_sys_replacing_invalid(std::string_view str, CharacterEncoding encoding)
 {
-#ifdef UTF8
-    // 文字コードが分からなければ EUC-JP として読む
-    const auto legacy_encoding = (encoding == CharacterEncoding::UNKNOWN) ? CharacterEncoding::EUC_JP : encoding;
+    // 文字コードが分からなければ旧版の内部の文字コードとして読む
+    const auto legacy_encoding = (encoding == CharacterEncoding::UNKNOWN) ? LEGACY_CHARACTER_ENCODING : encoding;
     if ((legacy_encoding == CharacterEncoding::EUC_JP) || (legacy_encoding == CharacterEncoding::SHIFT_JIS)) {
-        // iconv がその文字コードを扱えず変換できなければ、UTF-8 として読めないバイトを置き換えるだけにする
+        // 変換できなければ (iconv がその文字コードを扱えないときなど)、UTF-8 として読めないバイトを置き換えるだけにする
         if (auto utf8 = legacy_to_utf8(str, legacy_encoding, true)) {
             return std::move(*utf8);
         }
     }
 
     return replace_invalid_utf8(str);
-#else
-    // 移行の間は同じ版で両方の構成を行き来することがあるので、UTF-8 の構成で書いたセーブも読めるようにする
-    if (encoding == CharacterEncoding::UTF_8) {
-        if (auto sys_str = utf8_to_sys(str)) {
-            return std::move(*sys_str);
-        }
-
-        // 内部の文字コードに無い文字や読めないバイトがあれば、1 文字ずつ変換し、変換できないものは '?' にする
-        std::string sys_str;
-        for (size_t pos = 0; pos < str.length();) {
-            const auto length = std::max(utf8_next_char_byte_length(str.substr(pos)), 1);
-            sys_str.append(utf8_to_sys(str.substr(pos, length)).value_or("?"));
-            pos += length;
-        }
-
-        return sys_str;
-    }
-
-    return *legacy_to_sys(str, encoding);
-#endif
 }
 
-#ifndef UTF8
-/*!
- * @brief 文字列の文字コードがASCIIかどうかを判定する
- * @param str 判定する文字列
- * @return 文字列の文字コードがASCIIならTRUE、そうでなければFALSE
- */
-static bool is_ascii_str(std::string_view str)
-{
-    return ranges::all_of(str, [](char ch) {
-        const auto byte = static_cast<unsigned char>(ch);
-        return (0x00 < byte) && (byte <= 0x7f);
-    });
-}
-#endif
-
-// 内部の文字コードが UTF-8 の構成でも、旧版のファイルの名前を作るために使う
-#if defined(EUC) || defined(UTF8)
-
+// 旧版のファイルの名前を作るためと、ムービーの通信のために使う
 namespace {
 /*!
  * @brief UTF-8 から EUC-JP に変換する前に置き換える文字 (置き換え前, 置き換え後) の UTF-8 のバイト列
- * @details EUC-JP-MS (CP932) と EUC-JP で対応の違う文字を、iconv の EUC-JP が受け付ける文字にする
- * (内部の文字コードを UTF-8 にした構成は、旧版の EUC-JP を EUC-JP-MS として読むので、置き換え前の文字になる)。
+ * @details EUC-JP-MS (CP932) と EUC-JP で対応の違う文字を、iconv の EUC-JP (Windows では 20932) が受け付ける文字にする
+ * (旧版の EUC-JP は EUC-JP-MS として読むので、置き換え前の文字になる)。
  * 置き換え前の文字の先頭バイトは継続バイトにならず、置き換え後のバイト列は置き換え前のどの文字も含まない。
  * そのため、文字の途中から誤って一致したり、置き換えた結果がまた一致したりすることはない。
  */
@@ -523,28 +666,36 @@ static void ms_to_jis_unicode(std::string &str)
     replace_characters(str, MS_TO_JIS_CHARACTERS);
 }
 
+namespace {
 /*!
- * @brief 文字列の文字コードをUTF-8からEUC-JPに変換する
- * @details 変愚蛮怒は全角文字を2バイト固定として扱うため、EUC-JP で3バイトになる JIS X 0212 の文字
- *          (8F xx xx、é など) を正しく表示できない。そうした文字は '?' に置き換える
- *          (Windows 版でも CP932 に無い文字は '?' などに置き換わる)。
- * @param utf8_str 変換元の文字列
- * @return EUC-JPに変換した文字列。変換に失敗した場合はtl::nullopt
+ * @brief UTF-8 の文字列を EUC-JP に変換する
+ * @param utf8 変換元の文字列 (空でないこと)
+ * @return EUC-JP に変換した文字列。JIS X 0212 の文字は置き換えずに残る。変換に失敗した場合は tl::nullopt
  */
-tl::optional<std::string> utf8_to_euc(std::string_view utf8_str)
+tl::optional<std::string> encode_euc_jp(std::string &utf8)
 {
-    // 空文字列では一時バッファの data() が nullptr になり、iconv() に渡せないので、そのまま返す
-    if (utf8_str.empty()) {
-        return std::string();
+#ifdef _WIN32
+    // Windows の EUC-JP のコードページ 20932 は、JIS X 0212 の文字を 2 バイト目が 21-7E の 2 バイトにする。
+    // EUC-JP に無い文字は、iconv の版と同じく変換の失敗とする (似た文字に置き換えず、置き換えたら失敗とする)。
+    // ただし C1 制御文字 (U+0080-009F) は、glibc の iconv が 1 バイトにするのと違い、20932 には無いので失敗する
+    // (表示幅を保って変換する utf8_to_euc_keeping_width() では、どちらも「？」になる)
+    const auto utf16 = to_utf16(utf8, CP_UTF8, MB_ERR_INVALID_CHARS);
+    if (!utf16) {
+        return tl::nullopt;
     }
 
+    BOOL used_default_char = FALSE;
+    auto euc = from_utf16(*utf16, EUC_JP_CODE_PAGE, WC_NO_BEST_FIT_CHARS, &used_default_char);
+    if (used_default_char) {
+        return tl::nullopt;
+    }
+
+    return euc;
+#else
     static const auto cd = iconv_open("EUC-JP", "UTF-8");
     if (cd == reinterpret_cast<iconv_t>(-1)) {
         return tl::nullopt;
     }
-
-    std::string utf8(utf8_str);
-    ms_to_jis_unicode(utf8);
 
     // JIS X 0212 の文字は UTF-8 の2バイトが EUC-JP の3バイトになるので、'?' に置き換える前の変換結果が収まるよう2倍確保する
     std::string euc(utf8.length() * 2, '\0');
@@ -557,24 +708,66 @@ tl::optional<std::string> utf8_to_euc(std::string_view utf8_str)
         return tl::nullopt;
     }
 
-    // JIS X 0212 の文字 (3バイト) を '?' に置き換えながら、その場で前に詰める (書き込み位置は読み込み位置を追い越さない)。
-    // EUC-JP の2バイト目以降は A1 以上なので、0x8F は JIS X 0212 の文字の先頭にしか現れない
-    const auto converted_len = euc.length() - outlen_left;
+    euc.resize(euc.length() - outlen_left);
+    return euc;
+#endif
+}
+
+/*!
+ * @brief EUC-JP の文字列の JIS X 0212 の文字を '?' に置き換える
+ * @param euc 置き換える文字列
+ * @details iconv は JIS X 0212 の文字を 3 バイト (8F xx xx) に、Windows の 20932 は 2 バイト目が 21-7E の 2 バイトにする。
+ * どちらも '?' に置き換えながら、その場で前に詰める (書き込み位置は読み込み位置を追い越さない)。
+ */
+void replace_jis_x_0212_characters(std::string &euc)
+{
     size_t euc_len = 0;
-    for (size_t i = 0; i < converted_len; euc_len++) {
-        if (static_cast<unsigned char>(euc[i]) == 0x8f) {
-            euc[euc_len] = '?';
-            i += 3;
-        } else {
-            euc[euc_len] = euc[i++];
+    for (size_t i = 0; i < euc.length();) {
+        // glibc の iconv が 1 バイトのまま出す C1 制御文字 (U+0080-008D、U+0090-009F) は、2 バイトの文字の先頭バイトでないので 1 バイトになる
+        const auto lead = static_cast<unsigned char>(euc[i]);
+        const auto char_len = std::min(legacy_lead_byte_length(euc[i], CharacterEncoding::EUC_JP), euc.length() - i);
+        const auto is_jis_x_0212 = (lead == 0x8f) || ((char_len == 2) && (static_cast<unsigned char>(euc[i + 1]) < 0xa1));
+        if (is_jis_x_0212) {
+            euc[euc_len++] = '?';
+            i += char_len;
+            continue;
+        }
+
+        for (size_t j = 0; j < char_len; j++) {
+            euc[euc_len++] = euc[i++];
         }
     }
 
     euc.resize(euc_len);
+}
+}
+
+/*!
+ * @brief 文字列の文字コードをUTF-8からEUC-JPに変換する
+ * @details 変愚蛮怒は全角文字を2バイト固定として扱うため、EUC-JP で3バイトになる JIS X 0212 の文字
+ *          (8F xx xx、é など) を正しく表示できない。そうした文字は '?' に置き換える
+ *          (Windows 版で使う 20932 は、JIS X 0212 の文字を 2 バイト目が 21-7E の 2 バイトにするので、これも '?' にする)。
+ * @param utf8_str 変換元の文字列
+ * @return EUC-JPに変換した文字列。変換に失敗した場合はtl::nullopt
+ */
+tl::optional<std::string> utf8_to_euc(std::string_view utf8_str)
+{
+    // 空文字列では一時バッファの data() が nullptr になり、iconv() に渡せないので、そのまま返す
+    if (utf8_str.empty()) {
+        return std::string();
+    }
+
+    std::string utf8(utf8_str);
+    ms_to_jis_unicode(utf8);
+    auto euc = encode_euc_jp(utf8);
+    if (!euc) {
+        return tl::nullopt;
+    }
+
+    replace_jis_x_0212_characters(*euc);
     return euc;
 }
 
-#ifdef UTF8
 /*!
  * @brief 文字列の文字コードを UTF-8 から EUC-JP に、表示幅とバイト数が等しくなるよう変換する
  * @param utf8_str 変換元の文字列
@@ -609,80 +802,6 @@ std::string utf8_to_euc_keeping_width(std::string_view utf8_str)
 
     return euc;
 }
-#endif
-#endif
-
-#ifdef EUC
-
-/*!
- * @brief 文字列の文字コードをEUC-JPからUTF-8に変換する
- * @param euc_str 変換元の文字列へのポインタ
- * @param euc_str_len 変換元の文字列の長さ(文字数ではなくバイト数)
- * @param utf8_buf 変換した文字列を格納するバッファへのポインタ
- * @param utf8_buf_len 変換した文字列を格納するバッファのサイズ
- * @return 変換に成功した場合変換後の文字列の長さを返す
- *         変換に失敗した場合-1を返す
- */
-int euc_to_utf8(const char *euc_str, size_t euc_str_len, char *utf8_buf, size_t utf8_buf_len)
-{
-    static const auto cd = iconv_open("UTF-8", "EUC-JP");
-    if (cd == reinterpret_cast<iconv_t>(-1)) {
-        return -1;
-    }
-
-    size_t inlen_left = euc_str_len;
-    size_t outlen_left = utf8_buf_len;
-    const char *in = euc_str;
-    char *out = utf8_buf;
-
-    // iconv は入力バッファを書き換えないのでキャストで const を外してよい
-    if (iconv(cd, (char **)&in, &inlen_left, &out, &outlen_left) == (size_t)-1) {
-        return -1;
-    }
-
-    return utf8_buf_len - outlen_left;
-}
-#endif
-
-#if defined(SJIS) && defined(_WIN32)
-namespace {
-/*!
- * @brief 文字列のコードページを、UTF-16 を経由して変換する (Windows 版)
- * @details 半角カナが CP932 の1バイトから UTF-8 の3バイトになるなど、変換後の長さは一定の倍率に収まらないので、
- *          MultiByteToWideChar() と WideCharToMultiByte() に必要な長さを問い合わせてから変換する
- * @param str 変換元の文字列
- * @param from_code_page 変換元のコードページ (CP_UTF8、932 など)
- * @param to_code_page 変換先のコードページ
- * @return 変換した文字列。変換に失敗した場合はtl::nullopt
- */
-tl::optional<std::string> convert_code_page(std::string_view str, UINT from_code_page, UINT to_code_page)
-{
-    // 長さ 0 を渡すと MultiByteToWideChar() が失敗するので、空文字列はそのまま返す
-    if (str.empty()) {
-        return tl::make_optional<std::string>();
-    }
-
-    const auto str_len = static_cast<int>(str.length());
-    const auto utf16_len = MultiByteToWideChar(from_code_page, 0, str.data(), str_len, nullptr, 0);
-    if (utf16_len == 0) {
-        return tl::nullopt;
-    }
-
-    std::wstring utf16_str(utf16_len, L'\0');
-    MultiByteToWideChar(from_code_page, 0, str.data(), str_len, utf16_str.data(), utf16_len);
-
-    const auto converted_len = WideCharToMultiByte(to_code_page, 0, utf16_str.data(), utf16_len, nullptr, 0, nullptr, nullptr);
-    if (converted_len == 0) {
-        return tl::nullopt;
-    }
-
-    std::string converted(converted_len, '\0');
-    WideCharToMultiByte(to_code_page, 0, utf16_str.data(), utf16_len, converted.data(), converted_len, nullptr, nullptr);
-    return tl::make_optional(std::move(converted));
-}
-}
-
-#endif
 
 /*!
  * @brief システムの文字コードからUTF-8に変換する
@@ -692,19 +811,8 @@ tl::optional<std::string> convert_code_page(std::string_view str, UINT from_code
  */
 tl::optional<std::string> sys_to_utf8(std::string_view str)
 {
-#if defined(EUC)
-    std::string utf8str(str.length() * 2 + 1, '\0');
-    const auto len = euc_to_utf8(str.data(), str.length(), utf8str.data(), utf8str.size());
-
-    return (len >= 0) ? tl::make_optional(std::move(utf8str.erase(len))) : tl::nullopt;
-#elif defined(SJIS) && defined(_WIN32)
-    return convert_code_page(str, 932, CP_UTF8);
-#elif defined(UTF8)
-    // 内部の文字コードが UTF-8 なら変換しない。ほかの文字コードと同じく、不正な並びは変換に失敗したものとする
+    // 内部の文字コードは UTF-8 なので変換しない。不正な並びは変換に失敗したものとする
     return is_utf8_str(str) ? tl::make_optional<std::string>(str) : tl::nullopt;
-#else
-    return tl::nullopt;
-#endif
 }
 
 /*!
@@ -722,47 +830,31 @@ tl::optional<std::string> utf8_to_sys(std::string_view str)
         return tl::nullopt;
     }
 
-#if defined(EUC)
-    return utf8_to_euc(str);
-#elif defined(SJIS) && defined(_WIN32)
-    return convert_code_page(str, CP_UTF8, 932);
-#elif defined(UTF8)
     return is_utf8_str(str) ? tl::make_optional<std::string>(str) : tl::nullopt;
-#else
-    return tl::nullopt;
-#endif
-}
-
-/*!
- * @brief 文字列が内部の文字コードのままでよく、変換が要らないかを返す
- * @param str 文字列
- * @return 変換が要らなければ true
- * @details 内部の文字コードが UTF-8 なら、UTF-8 として読める文字列 (ASCII だけのものを含む) は変換しない。
- * EUC-JP・Shift_JIS なら、ASCII だけの文字列と、UTF-8 として読めない文字列 (内部の文字コードとみなす) は変換しない。
- */
-static bool is_system_encoding_text(std::string_view str)
-{
-#ifdef UTF8
-    return is_utf8_str(str);
-#else
-    return is_ascii_str(str) || !is_utf8_str(str);
-#endif
 }
 
 /*!
  * @brief 内部の文字コードではない文字列の文字コードを推定し、内部の文字コードに変換する
- * @param str 変換する文字列 (is_system_encoding_text() が false のもの)
+ * @param str 変換する文字列 (UTF-8 として読めないもの)
  * @return 内部の文字コードに変換した文字列。変換に失敗した場合は tl::nullopt
- * @details 内部の文字コードが UTF-8 なら、旧版の文字コードとみなして推定する。推定できない文字列や読めないバイトを含む文字列も、
- * 不正な UTF-8 を持ち込まないよう置き換えて変換するので、失敗しない。EUC-JP・Shift_JIS なら UTF-8 から変換する。
+ * @details 旧版の文字コードとみなして推定する。推定できない文字列や読めないバイトを含む文字列も、
+ * 不正な UTF-8 を持ち込まないよう置き換えて変換するので、失敗しない。
+ * Windows 版では、Shift_JIS として読める文字列は推定せずに Shift_JIS として読む。
+ * 旧版の Windows 版は UTF-8 として読めない文字列をすべて Shift_JIS として扱っていたので、それと同じにし、
+ * 半角カナの並び (EUC-JP の 2 バイトの文字とも読める) を EUC-JP と推定して取り違えないようにする。
+ * 推定を誤ると化ける。Unix 系では、半角カナを含むか、両方の文字コードとして読める文字 (第 2 水準の漢字の多く) だけの
+ * Shift_JIS の文字列は、EUC-JP と推定するか推定できずに EUC-JP として読む (guess_legacy_encoding() を参照)。
+ * Windows 版では逆に、EUC-JP の文字列の多くは Shift_JIS としても読める (「澄」の C0 A1 は「ﾀ｡」になる) ので、Shift_JIS として読んで化ける。
  */
 static tl::optional<std::string> convert_to_system_encoding(std::string_view str)
 {
-#ifdef UTF8
-    return legacy_to_sys_replacing_invalid(str, guess_legacy_encoding(str));
-#else
-    return utf8_to_sys(str);
+#ifdef _WIN32
+    if (auto utf8 = legacy_to_sys(str, LEGACY_CHARACTER_ENCODING)) {
+        return utf8;
+    }
 #endif
+
+    return legacy_to_sys_replacing_invalid(str, guess_legacy_encoding(str));
 }
 
 /*!
@@ -778,10 +870,16 @@ static void warn_conversion_failure()
  * @brief 受け取った文字列の文字コードを推定し、システムの文字コードへ変換する
  * @param str 変換する文字列
  * @return システムの文字コードに変換した文字列。変換が要らない場合と、変換に失敗した場合 (警告を表示する) は元の文字列を返す
+ * @details UTF-8 として読める文字列は変換しない。旧版の文字列でも、バイトの並びがたまたま UTF-8 として読めると、
+ * 変換されずに別の文字になる。EUC-JP の「竜」(CE B5) や Shift_JIS の半角カナの「ﾃｨ」(C3 A8) は UTF-8 の 2 バイトの文字に、
+ * EUC-JP の「筺や賢」(E4 A1 A4 E4 B8 AD) は文字の境目をまたいで UTF-8 の 3 バイトの文字 2 つに読める。
+ * ファイルを 1 行ずつ変換するときは、同じファイルのほかの行が旧版の文字コードでも避けられない。
+ * かなや記号の多い行ではまず起きないので、ファイル全体で推定することはしていない。
+ * UTF-8 として読めない文字列の推定の誤りは、convert_to_system_encoding() を参照。
  */
 std::string guess_convert_to_system_encoding(std::string str)
 {
-    if (is_system_encoding_text(str)) {
+    if (is_utf8_str(str)) {
         return str;
     }
 
@@ -800,11 +898,12 @@ std::string guess_convert_to_system_encoding(std::string str)
  *               変換した文字列がバッファに収まらない場合は変換せず、警告を表示する。
  * @param buflen バッファの長さ。
  * @return 変換後の文字列の長さ（終端文字は含まない）
+ * @details 推定が誤る場合は、std::string を受け取る版の説明を参照。
  */
 size_t guess_convert_to_system_encoding(char *strbuf, int buflen)
 {
     const std::string_view str(strbuf);
-    if (is_system_encoding_text(str)) {
+    if (is_utf8_str(str)) {
         return str.length();
     }
 

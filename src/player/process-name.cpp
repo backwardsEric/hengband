@@ -50,13 +50,6 @@ std::string make_player_base_name(std::string_view name)
             continue;
         }
 
-#if defined(JP) && defined(SJIS)
-        if (iskana(c)) {
-            base_name.push_back(name[i]);
-            continue;
-        }
-#endif
-
         if (name.substr(i).starts_with(path_sep)) {
             base_name.push_back('_');
             // ループの i++ と合わせて、区切り文字の直後の1文字も読み飛ばす (従来の挙動)
@@ -89,7 +82,6 @@ std::string make_player_base_name(std::string_view name)
  * @return 空白と「[」「]」を「_」に置き換えた名前 (例: "[ Temp ]" なら "__Temp__")
  * @details
  * これらの文字は条件式の区切りに使われるため置き換える。
- * 多バイト文字の後続のバイトは置き換えない (Shift_JIS では後続のバイトが「[」「]」と同じ値になる文字がある)。
  */
 std::string make_player_name_for_expression(std::string_view name)
 {
@@ -153,7 +145,7 @@ void process_player_name(PlayerType *player_ptr, bool is_new_savefile)
 #endif
     }
 
-#if defined(JP) && defined(UTF8)
+#if defined(JP) && !defined(_WIN32)
     if (is_modified) {
         // 旧名のファイルを付け替える。キャラクターの作成で名前を入れたときにも付け替えるが、作成をやめても中身は失われず、
         // 旧版でも同じ名前なら同じファイルに書いていた。付け替えられずに旧名のセーブファイルを使うときも、

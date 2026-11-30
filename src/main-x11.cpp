@@ -107,10 +107,12 @@
 #include "term/gameterm.h"
 #include "term/term-color-types.h"
 #include "term/tile-layout.h"
+#include "term/z-term.h"
 #include "util/angband-files.h"
 #include "util/bit-flags-calculator.h"
 #include "util/enum-converter.h"
 #include "util/enum-range.h"
+#include "util/finalizer.h"
 #include "util/int-char-converter.h"
 #include "util/string-processor.h"
 #include "view/actor-readability.h"
@@ -431,6 +433,35 @@ static bool use_xft_runtime = true;
 static bool use_xft_runtime = false;
 #endif
 
+static XErrorHandler default_x_error_handler = nullptr; //!< Xlib の既定のエラーハンドラ (プロセスを終了させる)
+static bool is_replying_selection = false; //!< ほかのアプリへ選択範囲の返事を送っている間か
+static std::string selection_reply_error; //!< 選択範囲の返事を送る間に最初に起きたエラーの説明。起きていなければ空
+
+/*!
+ * @brief X のエラーを受け取る
+ * @param dpy エラーが起きたディスプレイ
+ * @param error エラーの内容
+ * @return 続ける場合は 0
+ * @details 選択範囲を求めた相手のウィンドウへの書き込みや通知は、相手が返事を待たずに
+ * ウィンドウを閉じたり、相手の要求が不正だったりすると失敗する。ゲームの続行には差し支えないので、
+ * 返事を送る間 (paste_x11_send()) のエラーは記録だけして続ける。
+ * それ以外のエラーは、これまでどおり Xlib の既定のハンドラに任せる (終了する)。
+ */
+static int handle_x_error(Display *dpy, XErrorEvent *error)
+{
+    if (!is_replying_selection) {
+        return default_x_error_handler(dpy, error);
+    }
+
+    if (selection_reply_error.empty()) {
+        char text[256]{};
+        XGetErrorText(dpy, error->error_code, text, sizeof(text));
+        selection_reply_error = text;
+    }
+
+    return 0;
+}
+
 /*
  * Init the current metadpy, with various initialization stuff.
  *
@@ -460,6 +491,9 @@ static errr Metadpy_init_2(Display *dpy, concptr name)
     }
 
     m->dpy = dpy;
+    if (default_x_error_handler == nullptr) {
+        default_x_error_handler = XSetErrorHandler(handle_x_error);
+    }
     m->screen = DefaultScreenOfDisplay(dpy);
     m->root = RootWindowOfScreen(m->screen);
     m->cmap = DefaultColormapOfScreen(m->screen);
@@ -941,8 +975,7 @@ static tl::optional<std::pair<int, int>> measure_fontset_vertical_extents(XFontS
     // 日本語版は ASCII・漢字・半角カナに加え、ロケールによって別のフォントで描かれうる文字も測る。
     // 日本でだけ使う漢字 (込) は KSC5601・GB2312 のフォントに無く、ギリシャ文字・キリル文字は
     // en_US.UTF-8 などでは ISO8859-7・KOI8-R などのフォントで描かれる。
-    // -fexec-charset の無いコンパイラではソースを EUC-JP に変換してからビルドするので、
-    // ASCII 以外の文字はユニバーサル文字名で書く ("A漢込αЖｱ")
+    // 測る文字は "A漢込αЖｱ" (ユニバーサル文字名で書く)
     constexpr std::u8string_view sample = _(u8"A\u6F22\u8FBC\u03B1\u0416\uFF71", u8"A");
 
     XRectangle ink{};
@@ -1271,26 +1304,21 @@ struct x11_selection_type {
     co_ord cur; /* The end co-ordinates (the current ones if still copying). */
     co_ord old; /* The previous end co-ordinates. */
     Time time; /* The time at which the selection was finalised. */
+    std::string text; //!< 選び終えたときに画面から読んだ文字列 (UTF-8)。PRIMARY と CLIPBOARD で渡す
 };
 
 static x11_selection_type s_ptr[1];
 
+static Atom xa_targets, xa_timestamp, xa_text, xa_compound_text, xa_utf8, xa_incr, xa_clipboard,
+    xa_wm_protocols, xa_delete_window;
+
 // ゲーム側へキーを送る
 static void send_key(const char key)
 {
-    // Windows ドライバと同様、自前でキューを操作する。
-    // 逆順に term_key_push() する方法だと長い日本語を入力したときにテキストの
-    // 順序が入れ替わってしまう。
-
-    // キーバッファが一杯なら入力を捨てる
-    const int head_nxt = game_term->key_head + 1 == game_term->key_size ? 0 : game_term->key_head + 1;
-    if (head_nxt == game_term->key_tail) {
+    // 打った順に読まれるよう、キューの末尾へ積む。キーバッファが一杯なら入力を捨てる
+    if (term_keys_append(std::string_view(&key, 1)) != 0) {
         plog(fmt::format("key buffer overflow, ignoring key 0x{:02X}", static_cast<uint8_t>(key)));
-        return;
     }
-
-    game_term->key_queue[game_term->key_head] = key;
-    game_term->key_head = head_nxt;
 }
 
 // ゲーム側へキー列を送る
@@ -1566,159 +1594,29 @@ static void copy_x11_cont(int x, int y, unsigned int buttons)
         return;
     }
 
+    // クリックの間にマウスが少し動いただけで選んだことにならないよう、押したマスから出るまでは選び始めない。
+    // 選び始めた後は、押したマスに戻れば 1 マスを選べる
+    if (!s_ptr->select && (x == s_ptr->init.x) && (y == s_ptr->init.y)) {
+        return;
+    }
+
     s_ptr->select = true;
     s_ptr->cur.x = x;
     s_ptr->cur.y = y;
     mark_selection();
 }
 
-/*
- * Respond to release of the left mouse button by putting the selected text in
- * the primary buffer.
- */
-static void copy_x11_end(const Time time)
-{
-    if (!s_ptr->select) {
-        return;
-    }
-    if (s_ptr->t != game_term) {
-        return;
-    }
-
-    s_ptr->time = time;
-    XSetSelectionOwner(Metadpy->dpy, XA_PRIMARY, Infowin->win, time);
-    if (XGetSelectionOwner(Metadpy->dpy, XA_PRIMARY) != Infowin->win) {
-        s_ptr->select = false;
-        mark_selection();
-    }
-}
-
-static Atom xa_targets, xa_timestamp, xa_text, xa_compound_text, xa_utf8,
-    xa_wm_protocols, xa_delete_window;
-
-/*
- * Set the required variable atoms at start-up to avoid errors later.
- */
-static void set_atoms(void)
-{
-    xa_targets = XInternAtom(DPY, "TARGETS", False);
-    xa_timestamp = XInternAtom(DPY, "TIMESTAMP", False);
-    xa_text = XInternAtom(DPY, "TEXT", False);
-    xa_compound_text = XInternAtom(DPY, "COMPOUND_TEXT", False);
-    xa_utf8 = XInternAtom(DPY, "UTF8_STRING", False);
-    xa_wm_protocols = XInternAtom(DPY, "WM_PROTOCOLS", False);
-    xa_delete_window = XInternAtom(DPY, "WM_DELETE_WINDOW", False);
-}
 /*!
- * @brief Register window manager protocols
+ * @brief 選択範囲の文字列を、今の画面から読む
+ * @return 選択範囲の文字列 (UTF-8)
+ * @details 行ごとに末尾の空白を削り、複数行なら各行の末尾に改行を付ける。
  */
-static void set_wm_protocols(Window xid)
-{
-    Atom protocols[] = { xa_delete_window };
-    XSetWMProtocols(DPY, xid, protocols, 1);
-}
-
-static Atom request_target = 0;
-
-/*
- * Send a message to request that the PRIMARY buffer be sent here.
- */
-static void paste_x11_request(Atom target, const Time time)
-{
-    Atom property = XInternAtom(DPY, "__COPY_TEXT", False);
-    if (XGetSelectionOwner(DPY, XA_PRIMARY) == None) {
-        /* No selection. */
-        /* bell("No selection found."); */
-        return;
-    }
-
-    request_target = target;
-    XConvertSelection(DPY, XA_PRIMARY, target, property, WIN, time);
-}
-
-/*
- * Add the contents of the PRIMARY buffer to the input queue.
- *
- * Hack - This doesn't use the "time" of the event, and so accepts anything a
- * client tries to send it.
- */
-static void paste_x11_accept(const XSelectionEvent *ptr)
-{
-    unsigned long left;
-    const long offset = 0;
-    const long length = 32000;
-    XTextProperty xtextproperty;
-    errr err = 0;
-    Atom property = XInternAtom(DPY, "__COPY_TEXT", False);
-    if (ptr->property == None) {
-        if (request_target == xa_compound_text) {
-            paste_x11_request(XA_STRING, ptr->time);
-        } else {
-            request_target = 0;
-            plog("Paste failure (remote client could not send).");
-        }
-
-        return;
-    }
-
-    if (ptr->selection != XA_PRIMARY) {
-        plog("Paste failure (remote client did not send primary selection).");
-        return;
-    }
-
-    if (ptr->target != request_target) {
-        plog("Paste failure (selection in unknown format).");
-        return;
-    }
-
-    if (XGetWindowProperty(Metadpy->dpy, Infowin->win, property, offset, length, true, request_target, &xtextproperty.encoding, &xtextproperty.format,
-            &xtextproperty.nitems, &left, &xtextproperty.value) != Success) {
-        return;
-    }
-
-    if (request_target == xa_compound_text) {
-        char **list;
-        int count;
-
-        XmbTextPropertyToTextList(DPY, &xtextproperty, &list, &count);
-
-        if (list) {
-            int i;
-
-            for (i = 0; i < count; i++) {
-                err = type_string(list[i], 0);
-                if (err) {
-                    break;
-                }
-            }
-
-            XFreeStringList(list);
-        }
-    } else {
-        err = type_string((char *)xtextproperty.value, xtextproperty.nitems);
-    }
-
-    XFree(xtextproperty.value);
-    if (err) {
-        plog("Paste failure (too much text selected).");
-    }
-}
-
-/*
- * Add a character to a string in preparation for sending it to another
- * client as a STRING.
- * This doesn't change anything, as clients tend not to have difficulty in
- * receiving this format (although the standard specifies a restricted set).
- * Strings do not have a colour.
- */
-static bool paste_x11_send_text(XSelectionRequestEvent *rq)
+static std::string read_selection_text()
 {
     co_ord max, min;
     sort_co_ord(&min, &max, &s_ptr->init, &s_ptr->cur);
-    if (XGetSelectionOwner(DPY, XA_PRIMARY) != WIN) {
-        return false;
-    }
 
+    std::string selection;
     for (TERM_LEN y = 0; y < game_term->hgt; y++) {
         if (y < min.y) {
             continue;
@@ -1756,48 +1654,305 @@ static bool paste_x11_send_text(XSelectionRequestEvent *rq)
 #else
         const auto &text = line;
 #endif
-        if (!text.empty()) {
-            XChangeProperty(DPY, rq->requestor, rq->property, xa_utf8, 8, PropModeAppend, reinterpret_cast<const unsigned char *>(text.data()), static_cast<int>(text.size()));
-        }
+        selection.append(text);
     }
 
-    return true;
+    return selection;
+}
+
+/*!
+ * @brief 左ボタンを離したら、選んだ文字列を読んで PRIMARY と CLIPBOARD の両方の持ち主になる
+ * @param time 左ボタンを離した時刻
+ * @details 文字列はこのときに読んでおき、後で画面が変わったり別の場所をクリックしたりしても、同じ文字列を渡す。
+ */
+static void copy_x11_end(const Time time)
+{
+    if (!s_ptr->select) {
+        return;
+    }
+    if (s_ptr->t != game_term) {
+        return;
+    }
+
+    s_ptr->time = time;
+    s_ptr->text = read_selection_text();
+    XSetSelectionOwner(DPY, XA_PRIMARY, WIN, time);
+    XSetSelectionOwner(DPY, xa_clipboard, WIN, time);
+    if (XGetSelectionOwner(DPY, XA_PRIMARY) != WIN) {
+        s_ptr->select = false;
+        mark_selection();
+    }
 }
 
 /*
- * Send some text requested by another X client.
+ * Set the required variable atoms at start-up to avoid errors later.
+ */
+static void set_atoms(void)
+{
+    xa_targets = XInternAtom(DPY, "TARGETS", False);
+    xa_timestamp = XInternAtom(DPY, "TIMESTAMP", False);
+    xa_text = XInternAtom(DPY, "TEXT", False);
+    xa_compound_text = XInternAtom(DPY, "COMPOUND_TEXT", False);
+    xa_utf8 = XInternAtom(DPY, "UTF8_STRING", False);
+    xa_incr = XInternAtom(DPY, "INCR", False);
+    xa_clipboard = XInternAtom(DPY, "CLIPBOARD", False);
+    xa_wm_protocols = XInternAtom(DPY, "WM_PROTOCOLS", False);
+    xa_delete_window = XInternAtom(DPY, "WM_DELETE_WINDOW", False);
+}
+/*!
+ * @brief Register window manager protocols
+ */
+static void set_wm_protocols(Window xid)
+{
+    Atom protocols[] = { xa_delete_window };
+    XSetWMProtocols(DPY, xid, protocols, 1);
+}
+
+// 返事を待っている要求の選択範囲と形式。待っていなければ形式は None
+static Atom request_selection = None;
+static Atom request_target = None;
+
+/*!
+ * @brief 選択範囲を求める形式のうち、相手に断られたときに次に求める形式を返す
+ * @param target 断られた形式
+ * @return 次に求める形式。もう無ければ None
+ * @details UTF8_STRING を持たない古いクライアントのために、COMPOUND_TEXT、STRING の順に求め直す。
+ */
+static Atom next_paste_target(Atom target)
+{
+    if (target == xa_utf8) {
+        return xa_compound_text;
+    }
+
+    if (target == xa_compound_text) {
+        return XA_STRING;
+    }
+
+    return None;
+}
+
+/*!
+ * @brief 選択範囲を、指定した形式で送るよう持ち主に求める
+ * @param selection 求める選択範囲 (PRIMARY か CLIPBOARD)
+ * @param target 求める形式
+ * @param time 求めるきっかけになった操作の時刻
+ * @return 求めたら true、選択範囲の持ち主がいなければ false
+ */
+static bool paste_x11_request(Atom selection, Atom target, const Time time)
+{
+    // 遅れて届いた別の選択範囲への返事を消すときに、今の要求の返事まで消さないよう、書き込み先は選択範囲ごとに分ける
+    const auto property = XInternAtom(DPY, (selection == XA_PRIMARY) ? "__COPY_TEXT_PRIMARY" : "__COPY_TEXT_CLIPBOARD", False);
+    if (XGetSelectionOwner(DPY, selection) == None) {
+        return false;
+    }
+
+    request_selection = selection;
+    request_target = target;
+    XConvertSelection(DPY, selection, target, property, WIN, time);
+    return true;
+}
+
+/*!
+ * @brief 求めた選択範囲 (PRIMARY か CLIPBOARD) の返事を受け、文字列を入力に積む
+ * @param ptr 持ち主からの返事
+ * @details 返事の時刻は見ないので、持ち主が送ってきたものは何でも受け取る。
+ */
+static void paste_x11_accept(const XSelectionEvent *ptr)
+{
+    unsigned long left;
+    const long offset = 0;
+    const long length = 32000;
+    XTextProperty xtextproperty;
+    errr err = 0;
+
+    // 続けて中ボタンを押したときなどに遅れて届いた、前の選択範囲や形式への返事は、今の要求への返事ではないので無視する。
+    // 書き込まれていれば、受け取った側が消すという ICCCM の決まりのとおり消しておく
+    if ((ptr->selection != request_selection) || (ptr->target != request_target)) {
+        if (ptr->property != None) {
+            XDeleteProperty(DPY, WIN, ptr->property);
+        }
+
+        return;
+    }
+
+    // この要求への返事を受けたので、後から届く同じ形式の返事は無視する。求め直すときは paste_x11_request() が入れ直す
+    const auto target = std::exchange(request_target, None);
+
+    if (ptr->property == None) {
+        const auto next_target = next_paste_target(target);
+        if ((next_target == None) || !paste_x11_request(ptr->selection, next_target, ptr->time)) {
+            plog("Paste failure (remote client could not send).");
+        }
+
+        return;
+    }
+
+    // 求めた形式と違う型で書き込む持ち主もあるので型は問わずに読み、変換で実際の型 (encoding) を見る
+    if (XGetWindowProperty(Metadpy->dpy, Infowin->win, ptr->property, offset, length, true, AnyPropertyType, &xtextproperty.encoding, &xtextproperty.format,
+            &xtextproperty.nitems, &left, &xtextproperty.value) != Success) {
+        plog("Paste failure (cannot read the selection).");
+        return;
+    }
+
+    if (xtextproperty.encoding == None) {
+        plog("Paste failure (remote client did not write the selection).");
+        return;
+    }
+
+    // 大きな選択範囲を分けて送る INCR には対応しない
+    if (xtextproperty.encoding == xa_incr) {
+        XFree(xtextproperty.value);
+        plog("Paste failure (too much text selected).");
+        return;
+    }
+
+    // UTF8_STRING・COMPOUND_TEXT・STRING (Latin-1) のどれで受け取っても、日本語版は内部の文字コードの UTF-8 に、
+    // 英語版はロケール (C) の ASCII に変換する。英語版で ASCII で表せない文字は、Xlib が既定の文字に置き換える
+    char **list = nullptr;
+    auto count = 0;
+#ifdef JP
+    const auto converted = Xutf8TextPropertyToTextList(DPY, &xtextproperty, &list, &count);
+#else
+    const auto converted = XmbTextPropertyToTextList(DPY, &xtextproperty, &list, &count);
+#endif
+    if (converted >= Success) {
+        // 一部だけを入力しないよう、つなげて一度に積む。空の選択範囲なら list が無く、何も積まない
+        std::string text;
+        for (auto i = 0; i < count; i++) {
+            text.append(list[i]);
+        }
+
+        if (list != nullptr) {
+            XFreeStringList(list);
+        }
+
+        err = type_string(text);
+    } else {
+        plog("Paste failure (cannot convert the selection).");
+    }
+
+    XFree(xtextproperty.value);
+    if (err) {
+        plog("Paste failure (too much text selected).");
+    }
+}
+
+/*!
+ * @brief 選択範囲の文字列として渡せる形式なら、Xlib で変換するときの形式を返す
+ * @param target 求められた形式
+ * @return 変換の形式。文字列の形式でなければ tl::nullopt
+ * @details TEXT は STRING で表せればそのまま、表せなければ COMPOUND_TEXT にする。
+ * STRING (Latin-1) で表せない文字は、Xlib が既定の文字に置き換える。
+ */
+static tl::optional<XICCEncodingStyle> selection_text_style(Atom target)
+{
+    if (target == xa_utf8) {
+        return XUTF8StringStyle;
+    }
+
+    if (target == xa_compound_text) {
+        return XCompoundTextStyle;
+    }
+
+    if (target == xa_text) {
+        return XStdICCTextStyle;
+    }
+
+    if (target == XA_STRING) {
+        return XStringStyle;
+    }
+
+    return tl::nullopt;
+}
+
+/*!
+ * @brief 選び終えたときに読んだ文字列を、求められた形式で相手の書き込み先へ書き込む
+ * @param rq 相手の要求
+ * @param property 書き込み先
+ * @param style 変換の形式 (selection_text_style() で選んだもの)
+ * @return 書き込んだら true、変換できないか、1 回の要求で送れない大きさなら false
+ */
+static bool paste_x11_send_text(XSelectionRequestEvent *rq, Atom property, XICCEncodingStyle style)
+{
+    char *list[] = { s_ptr->text.data() };
+    XTextProperty text_property{};
+    if (Xutf8TextListToTextProperty(DPY, list, 1, style, &text_property) < Success) {
+        plog("Failed to send the selection: cannot convert the text.");
+        return false;
+    }
+
+    const auto type = text_property.encoding;
+    const std::string data(reinterpret_cast<const char *>(text_property.value), text_property.nitems);
+    XFree(text_property.value);
+
+    // 1 回の要求の上限 (4 バイト単位) を超えるなら断る。要求の頭 (BIG-REQUESTS で長さを広げると 28 バイト、
+    // そうでなければ 24 バイト) を除いた分が中身に使える
+    const auto extended_max_request = XExtendedMaxRequestSize(DPY);
+    const auto max_data = (extended_max_request > 0) ? extended_max_request * 4 - 28 : XMaxRequestSize(DPY) * 4 - 24;
+    if (std::cmp_greater(data.size(), max_data)) {
+        plog("Failed to send the selection: too much text selected.");
+        return false;
+    }
+
+    XChangeProperty(DPY, rq->requestor, property, type, 8, PropModeReplace, reinterpret_cast<const unsigned char *>(data.data()), static_cast<int>(data.size()));
+    return true;
+}
+
+/*!
+ * @brief ほかのアプリが求めた選択範囲を返す
+ * @param rq 相手の要求
+ * @details 文字列の形式 (UTF8_STRING・COMPOUND_TEXT・TEXT・STRING)、使える形式の一覧 (TARGETS)、
+ * 選択範囲を持ち始めた時刻 (TIMESTAMP) に答え、ほかの形式 (MULTIPLE を含む) は断る。
  */
 static void paste_x11_send(XSelectionRequestEvent *rq)
 {
     XEvent event;
     XSelectionEvent *ptr = &(event.xselection);
 
+    // 古いクライアントは書き込み先を指定しないので、ICCCM のとおり形式の名前を書き込み先にする
+    const auto property = (rq->property == None) ? rq->target : rq->property;
     ptr->type = SelectionNotify;
-    ptr->property = rq->property;
+    ptr->property = property;
     ptr->display = rq->display;
     ptr->requestor = rq->requestor;
     ptr->selection = rq->selection;
     ptr->target = rq->target;
     ptr->time = rq->time;
 
-    /*
-     * Paste the appropriate information for each target type.
-     * Note that this currently rejects MULTIPLE targets.
-     */
-
-    if (rq->target == xa_utf8) {
-        if (!paste_x11_send_text(rq)) {
+    // 返事の間に起きたエラーだけを無視するよう、前に送った要求のエラーを先に受け取っておく
+    XSync(DPY, False);
+    is_replying_selection = true;
+    selection_reply_error.clear();
+    const auto finish_reply = util::make_finalizer([] { is_replying_selection = false; });
+    if (XGetSelectionOwner(DPY, rq->selection) != WIN) {
+        // 選択範囲を手放した後に届いた要求には、形式の一覧も含めて答えない
+        ptr->property = None;
+    } else if (const auto style = selection_text_style(rq->target)) {
+        if (!paste_x11_send_text(rq, property, *style)) {
             ptr->property = None;
         }
     } else if (rq->target == xa_targets) {
-        Atom target_list[] = { xa_targets, xa_utf8 };
-        XChangeProperty(
-            DPY, rq->requestor, rq->property, XA_ATOM, 32, PropModeReplace, (unsigned char *)target_list, (sizeof(target_list) / sizeof(target_list[0])));
+        Atom target_list[] = { xa_targets, xa_timestamp, xa_utf8, xa_compound_text, xa_text, XA_STRING };
+        XChangeProperty(DPY, rq->requestor, property, XA_ATOM, 32, PropModeReplace, reinterpret_cast<unsigned char *>(target_list), std::size(target_list));
+    } else if (rq->target == xa_timestamp) {
+        // 32 ビットの形式の値は、Xlib では long で渡す
+        const auto timestamp = static_cast<long>(s_ptr->time);
+        XChangeProperty(DPY, rq->requestor, property, XA_INTEGER, 32, PropModeReplace, reinterpret_cast<const unsigned char *>(&timestamp), 1);
     } else {
         ptr->property = None;
     }
 
+    // 書き込めなかったら、断ったことを知らせる
+    XSync(DPY, False);
+    if (!selection_reply_error.empty()) {
+        ptr->property = None;
+    }
+
     XSendEvent(DPY, rq->requestor, false, NoEventMask, &event);
+    XSync(DPY, False);
+    if (!selection_reply_error.empty()) {
+        plog(fmt::format("Failed to send the selection: {}", selection_reply_error));
+    }
 }
 
 /*
@@ -1813,8 +1968,11 @@ static void handle_button(Time time, int x, int y, int button, bool press)
     if (!press && button == 1) {
         copy_x11_end(time);
     }
+    // PRIMARY を貼り、PRIMARY の持ち主がいなければ CLIPBOARD を貼る
     if (!press && button == 2) {
-        paste_x11_request(xa_compound_text, time);
+        if (!paste_x11_request(XA_PRIMARY, xa_utf8, time)) {
+            paste_x11_request(xa_clipboard, xa_utf8, time);
+        }
     }
 }
 
@@ -1917,8 +2075,13 @@ static errr CheckEvent(bool wait)
         break;
     }
     case SelectionClear: {
-        s_ptr->select = false;
-        mark_selection();
+        // CLIPBOARD を手放しても、PRIMARY を持っている間は選んだ範囲の枠を残す。
+        // 別のウィンドウで選び直したときに前のウィンドウへ届く知らせでも、新しく選んだ範囲の枠は残す
+        if ((xev->xselectionclear.selection == XA_PRIMARY) && (s_ptr->t == &td->t)) {
+            s_ptr->select = false;
+            mark_selection();
+        }
+
         break;
     }
     case KeyRelease: {
@@ -2074,35 +2237,42 @@ static errr game_term_xtra_x11_sound(int v)
 }
 
 /*!
- * @brief Initialize music
- * @detail this function called when music play requested first
- *  because it must be called after init_angband() and store the game data
+ * @brief BGM の設定をまだ読み込んでいなければ読み込む
+ * @details
+ * 設定の読み込みはダンジョンやモンスターの一覧を使うので、init_angband() の後でなければならない。
+ * そのため起動時ではなく、最初に BGM を求められたときに呼ぶ。
  */
 static void init_music()
 {
-    return unix_music::init_music(path_build(ANGBAND_DIR_XTRA, "music"));
+    static auto is_initialized = false;
+    if (is_initialized) {
+        return;
+    }
+
+    unix_music::init_music(path_build(ANGBAND_DIR_XTRA, "music"));
+    is_initialized = true;
 }
 
-/*
- * Hack -- play a music
+/*!
+ * @brief BGM を再生する
+ * @param n BGM の種類 (TERM_XTRA_MUSIC_*)
+ * @param v 種類ごとの BGM の番号
+ * @return BGM を使う設定で、unix_music::play_music() が成功を返したなら true
  */
-static auto is_musicplayer_initialized = false;
-
-static errr game_term_xtra_x11_music(int n, int v)
+static bool game_term_xtra_x11_music(int n, int v)
 {
     if (!use_music) {
         return false;
     }
 
-    if (!is_musicplayer_initialized) {
-        init_music();
-    }
-
+    init_music();
     return unix_music::play_music(n, v);
 }
 
 /*!
- * @brief Hack -- play a music matches a situation
+ * @brief 場面に合った BGM を再生する
+ * @param v 曲を選ぶ場面の表の番号 (get_scene_type_list() に渡す)
+ * @return BGM を使う設定なら true
  */
 static bool game_term_xtra_x11_scene(int v)
 {
@@ -2110,10 +2280,7 @@ static bool game_term_xtra_x11_scene(int v)
         return false;
     }
 
-    if (!is_musicplayer_initialized) {
-        init_music();
-    }
-
+    init_music();
     unix_music::play_music_scene(v);
     return true;
 }

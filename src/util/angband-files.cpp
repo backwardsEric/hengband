@@ -26,7 +26,12 @@ void (*file_open_hook)(const std::filesystem::path &path, const FileOpenType fty
 
 #ifdef _WIN32
 namespace {
-std::filesystem::path path_from_sjis(std::string_view src)
+/*!
+ * @brief 内部の文字コードのパスを、UTF-16 に変換して std::filesystem::path にする
+ * @param src 内部の文字コードのパス
+ * @return パス。変換に失敗した場合は空のパス
+ */
+std::filesystem::path path_from_sys(std::string_view src)
 {
     to_wchar wide(src);
     const auto *wstr = wide.wc_str();
@@ -193,7 +198,7 @@ std::filesystem::path path_build(const std::filesystem::path &path, std::string_
 
     if ((file[0] == '~') || prefix(file, PATH_SEP) || path.empty()) {
 #ifdef _WIN32
-        return path_from_sjis(file);
+        return path_from_sys(file);
 #else
         return std::filesystem::path(file);
 #endif
@@ -207,9 +212,9 @@ std::filesystem::path path_build(const std::filesystem::path &path, std::string_
     }
 
 #ifdef _WIN32
-    // システムロケールがUTF-8の場合、appendによるUTF-16への変換時に
-    // Shift-JISをUTF-8とみなしてしまい変換に失敗するので、自前でUTF-16に変換してからappendする
-    const std::filesystem::path path_ret = parsed_path.append(path_from_sjis(file).native());
+    // append() は std::string を ANSI のコードページで UTF-16 に変換する。ANSI のコードページと内部の文字コードは
+    // 同じとは限らない (日本語の Windows の ANSI のコードページは CP932 だが、内部の文字コードは UTF-8 など) ので、自前で UTF-16 に変換してから append する
+    const std::filesystem::path path_ret = parsed_path.append(path_from_sys(file).native());
     if (path_ret.native().size() > max_path_length) {
         THROW_EXCEPTION(std::runtime_error, "Path is too long!");
     }
@@ -232,13 +237,14 @@ std::filesystem::path path_build(const std::filesystem::path &path, std::string_
  * @param file ファイル名
  * @return 読み書きに使うファイルのパス
  * @details プレイヤー名や種族名などから名前を作るユーザーファイルを開くときに使う。
- * 内部の文字コードが UTF-8 の構成では、旧版の EUC-JP の名前のファイル (旧名) しか無ければ rename_legacy_named_file() で付け替え、
- * 付け替えられなければ旧名のファイルのパスを返す。ほかの構成では path_build() と同じ。
+ * Unix 系の日本語版では、旧版の EUC-JP の名前のファイル (旧名) しか無ければ rename_legacy_named_file() で付け替え、
+ * 付け替えられなければ旧名のファイルのパスを返す。英語版と Windows 版では path_build() と同じ。
+ * Windows のファイル名は UTF-16 なので、旧版 (Shift_JIS) と今の版 (UTF-8) で同じ名前になり、付け替えは要らない。
  */
 std::filesystem::path path_build_inheriting_legacy_name(const std::filesystem::path &path, std::string_view file)
 {
     const auto built = path_build(path, file);
-#if defined(JP) && defined(UTF8)
+#if defined(JP) && !defined(_WIN32)
     // 「~」で始まるパスは開くときに展開されるので、旧名も展開したパスで探す。展開できなければ付け替えない
     const auto parsed = path_parse(built);
     if (parsed.empty()) {
@@ -299,6 +305,18 @@ FILE *angband_fopen(const std::filesystem::path &path, const FileOpenMode mode, 
     return result;
 }
 
+/*!
+ * @brief OSごとの差異を吸収して、書き込み用のファイルのストリームを開く
+ * @param path ファイルの相対パスまたは絶対パス (先頭の「~」は path_parse() で展開する)
+ * @param mode 開くモード。追記なら std::ios::app を渡す (std::ios::out は常に付く)
+ * @return 開いたストリーム。開けなければ失敗の状態のストリーム
+ * @details angband_fopen() と同じく、既定はテキストモードで、既存のファイルは切り詰める。
+ */
+std::ofstream open_ofstream(const std::filesystem::path &path, std::ios::openmode mode)
+{
+    return std::ofstream(path_parse(path), mode);
+}
+
 /*
  * Hack -- replacement for "fclose()"
  */
@@ -342,6 +360,7 @@ FILE *angband_fopen_temp(char *buf, int max)
  * @details
  * 行の途中に '\0' があれば、そこで行を切り、その行の残りは読み捨てる。
  * '\0' で始まる行は空の行になる (読み飛ばさないので、行の数は変わらない)。
+ * 日本語版では、波ダッシュ「〜」なども同梱のデータと同じ全角チルダ「～」などにそろえる (normalize_to_ms_characters())。
  */
 static tl::optional<std::string> read_line(FILE *fp)
 {
@@ -370,8 +389,10 @@ static tl::optional<std::string> read_line(FILE *fp)
     }
 
 #ifdef JP
-    // 内部の文字コードが UTF-8 なら、旧版の文字コードから変換すると長くなるので、バッファを書き換えずに変換した文字列を返す
-    return guess_convert_to_system_encoding(std::move(line_buf));
+    // 旧版の文字コードから内部の文字コード (UTF-8) に変換すると長くなるので、バッファを書き換えずに変換した文字列を返す
+    auto line = guess_convert_to_system_encoding(std::move(line_buf));
+    normalize_to_ms_characters(line);
+    return line;
 #else
     return line_buf;
 #endif
@@ -387,6 +408,8 @@ static tl::optional<std::string> read_line(FILE *fp)
  *
  * 日本語版ではさらに以下の処理も行う。
  * - 文字コードをシステムの文字コードに変換する
+ * - 波ダッシュ「〜」などを、同梱のデータと同じ全角チルダ「～」などにそろえる (normalize_to_ms_characters())。
+ *   読んだ行を書き戻すと、コメントなどの行でもそろえた文字になる
  * - 多バイト文字の先頭バイトだけが残らないようにする
  *
  * 読み込んだ行で上記の変換を行いn-1バイトを超えた分は読み捨てられる。
@@ -436,7 +459,7 @@ tl::optional<std::string> angband_fgets(FILE *fp, size_t n)
             width += str_display_width(ch);
             i += char_length;
         } else {
-            // 表示できない 1 バイトの文字は ? に置き換える (Shift_JIS の半角カナは表示できる文字として取り込む)
+            // 表示できない 1 バイトの文字は ? に置き換える
             str.push_back(is_printable_single_byte_char(c) ? c : '?');
             width++;
             i++;
@@ -634,7 +657,7 @@ errr fd_close(int fd)
     return 0;
 }
 
-#if defined(JP) && defined(UTF8)
+#if defined(JP) && !defined(_WIN32)
 /*!
  * @brief 旧版の名前のファイルを、今の名前に付け替える
  * @param path 今の名前のファイルのパス

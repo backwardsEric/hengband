@@ -83,7 +83,9 @@
 #include "io/record-play-movie.h"
 #include "io/screen-util.h"
 #include "io/signal-handlers.h"
+#include "io/temp-file.h"
 #include "io/write-diary.h"
+#include "locale/multibyte-char.h"
 #include "main-win/commandline-win.h"
 #include "main-win/graphics-win.h"
 #include "main-win/main-win-bg.h"
@@ -125,12 +127,20 @@
 #include <commdlg.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <direct.h>
+#include <filesystem>
 #include <fmt/format.h>
+#include <fstream>
+#include <iterator>
 #include <locale>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <tl/optional.hpp>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "Msimg32.lib")
@@ -390,12 +400,23 @@ static void save_prefs_aux(int i)
     }
 }
 
+#ifdef JP
+//! ini を UTF-16LE にできたか。できなければ、BOM の無い ini に UTF-8 を書き込んで CP932 と混ぜないよう、設定を保存しない
+static bool is_ini_utf16 = false;
+#endif
+
 /*!
  * @brief Write the "prefs"
  * We assume that the windows have all been initialized
  */
 static void save_prefs()
 {
+#ifdef JP
+    if (!is_ini_utf16) {
+        return;
+    }
+
+#endif
     const auto &str_ini_file = path_ini_file.string();
     const auto *ini_file = str_ini_file.data();
     char buf[128];
@@ -451,16 +472,198 @@ static BOOL CALLBACK monitor_enum_procedure([[maybe_unused]] HMONITOR hMon, [[ma
     return false;
 }
 
+#ifdef JP
+constexpr std::string_view UTF16LE_BOM = "\xff\xfe"; //!< UTF-16LE の BOM
+constexpr std::string_view UTF16BE_BOM = "\xfe\xff"; //!< UTF-16BE の BOM
+constexpr std::string_view UTF8_BOM = "\xef\xbb\xbf"; //!< UTF-8 の BOM
+
+//! ini を UTF-16LE にした結果
+struct PreparedIniFile {
+    PreparedIniFile() = default;
+    explicit PreparedIniFile(bool is_utf16, std::unique_ptr<TempFile> reading_copy = nullptr)
+        : is_utf16(is_utf16)
+        , reading_copy(std::move(reading_copy))
+    {
+    }
+
+    PreparedIniFile(const PreparedIniFile &) = delete;
+    PreparedIniFile(PreparedIniFile &&) = default;
+    PreparedIniFile &operator=(const PreparedIniFile &) = delete;
+    PreparedIniFile &operator=(PreparedIniFile &&) = default;
+
+    bool is_utf16 = false; //!< ini が UTF-16LE になっていれば true
+    std::unique_ptr<TempFile> reading_copy; //!< UTF-16LE にできなかった ini を読むための、一時フォルダの写し (無ければ nullptr。消えるときに写しも消す)
+};
+
+/*!
+ * @brief ini ファイルの中身を読む
+ * @param path ini ファイルのパス
+ * @return ini の中身。ini が無ければ空。ini があっても読めなければ (ほかのプロセスが開いているなど) tl::nullopt
+ */
+static tl::optional<std::string> read_ini_bytes(const std::filesystem::path &path)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        if (ec) {
+            return tl::nullopt;
+        }
+
+        return std::string();
+    }
+
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) {
+        return tl::nullopt;
+    }
+
+    std::string bytes(std::istreambuf_iterator<char>(ifs), {});
+    if (ifs.bad()) {
+        return tl::nullopt;
+    }
+
+    return bytes;
+}
+
+/*!
+ * @brief ini ファイルの中身を UTF-16 に変換する
+ * @param text ini の中身 (BOM を除く)
+ * @param code_page text のコードページ
+ * @param flags MultiByteToWideChar() のフラグ
+ * @return UTF-16 の中身。変換できない・NUL を含む (壊れている) なら tl::nullopt
+ * @details 変換した文字列は NUL で切れるので、NUL の後ろを失って元の ini を上書きしないよう、NUL を含む ini は変換しない。
+ */
+static tl::optional<std::wstring> decode_ini_text(std::string_view text, UINT code_page, DWORD flags)
+{
+    if (text.empty()) {
+        return std::wstring();
+    }
+
+    if (text.find('\0') != std::string_view::npos) {
+        return tl::nullopt;
+    }
+
+    to_wchar wide_text(text, code_page, flags);
+    if (wide_text.wc_str() == nullptr) {
+        return tl::nullopt;
+    }
+
+    return std::wstring(wide_text.wc_str());
+}
+
+/*!
+ * @brief UTF-16LE (BOM 付き) の ini ファイルを書く
+ * @param path 書くファイルのパス
+ * @param wide ini の中身
+ * @return 書けたら true
+ */
+static bool write_utf16_ini_file(const std::filesystem::path &path, std::wstring_view wide)
+{
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    ofs.write(UTF16LE_BOM.data(), UTF16LE_BOM.length());
+    ofs.write(reinterpret_cast<const char *>(wide.data()), wide.length() * sizeof(wchar_t));
+    ofs.close();
+    return !ofs.fail();
+}
+
+/*!
+ * @brief ini ファイルを UTF-16LE の中身で置き換える
+ * @param path ini ファイルのパス
+ * @param wide ini の中身
+ * @return 置き換えられたら true
+ * @details 失敗したときに設定を失わないよう、一時ファイルに書いてから置き換える。
+ */
+static bool replace_with_utf16_ini_file(const std::filesystem::path &path, std::wstring_view wide)
+{
+    auto tmp_path = path;
+    tmp_path += L".tmp";
+    std::error_code ec;
+    if (!write_utf16_ini_file(tmp_path, wide) || !MoveFileExW(tmp_path.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        std::filesystem::remove(tmp_path, ec);
+        return false;
+    }
+
+    return true;
+}
+
+/*!
+ * @brief UTF-16LE にできなかった ini を読むための写しを、一時フォルダに作る
+ * @param wide ini の中身
+ * @return 写し。中身が空か、作れなければ nullptr
+ */
+static std::unique_ptr<TempFile> make_ini_reading_copy(std::wstring_view wide)
+{
+    if (wide.empty()) {
+        return nullptr;
+    }
+
+    auto copy = std::make_unique<TempFile>();
+    copy->close(); // 中身は write_utf16_ini_file() で書くので、TempFile のストリームは使わない (開けなかったことも問わない)
+    if (copy->get_path().empty() || !write_utf16_ini_file(copy->get_path(), wide)) {
+        return nullptr;
+    }
+
+    return copy;
+}
+
+/*!
+ * @brief ini ファイルを UTF-16LE (BOM 付き) にする
+ * @param path ini ファイルのパス
+ * @details 日本語版は内部の文字コードが UTF-8 で、マニフェストで ANSI のコードページを UTF-8 にしているので、
+ * A 版のプロファイルの API は BOM の無い ini の中身も UTF-8 として読み書きする。
+ * そのままでは、旧版の日本語版が CP932 で書いた ini (フォント名など) を読めず、UTF-8 で書いた ini を旧版で読めない。
+ * UTF-16LE の ini なら、A 版の API は ini の中身とプロセスの ANSI のコードページの間で変換するので、旧版でも今の版でも読み書きできる。
+ * そこで、ini が無ければ BOM だけの ini を作り、BOM の無い ini は UTF-16LE に一度だけ変換する。
+ * UTF-8 の BOM の付いた ini (エディタで UTF-8 で保存したもの) は UTF-8 として、BOM の無い ini は CP932 として読む
+ * (旧版の日本語版は、ANSI のコードページが CP932 の日本語の Windows を前提にしていた)。
+ * BOM の無い ini を UTF-8 として読めるかで決めないのは、CP932 の半角カナの並び (「ﾃｩ」の C3 A9 など) が UTF-8 としても読めるため。
+ * 読めないバイトのある ini は、置き換えて元のバイト列を失わないよう、変換せずに残す (MB_ERR_INVALID_CHARS)。
+ * UTF-16LE にできなかった ini (読めないバイトがある、読み取り専用で置き換えられないなど) は、
+ * A 版の API で UTF-8 として読むとフォント名などが化けるので、UTF-16LE に変換した写しを一時フォルダに作って読む
+ * (読めないバイトは置き換える)。
+ * @return ini を UTF-16LE にできたか、と読むための写し。ini を開けない・UTF-16BE (エディタで保存したもの)・NUL を含むなら、写しを作らずに残す
+ */
+static PreparedIniFile prepare_utf16_ini_file(const std::filesystem::path &path)
+{
+    // ini があっても読めなければ (ほかのプロセスが開いているなど)、設定を消さないよう何もしない
+    const auto bytes = read_ini_bytes(path);
+    if (!bytes) {
+        return {};
+    }
+
+    if (bytes->starts_with(UTF16LE_BOM)) {
+        return PreparedIniFile(true);
+    }
+
+    // UTF-16BE の ini はエディタで保存したもので、プロファイルの API では読めないが、読み替えずに残す
+    if (bytes->starts_with(UTF16BE_BOM)) {
+        return {};
+    }
+
+    const auto is_utf8 = bytes->starts_with(UTF8_BOM);
+    const auto text = std::string_view(*bytes).substr(is_utf8 ? UTF8_BOM.length() : 0);
+    const auto code_page = is_utf8 ? CP_UTF8 : SHIFT_JIS_CODE_PAGE;
+    if (const auto wide = decode_ini_text(text, code_page, MB_ERR_INVALID_CHARS)) {
+        if (replace_with_utf16_ini_file(path, *wide)) {
+            return PreparedIniFile(true);
+        }
+
+        return PreparedIniFile(false, make_ini_reading_copy(*wide));
+    }
+
+    // 読めないバイトのある ini は、元の ini を上書きしないよう変換せずに残し、置き換えを許した写しを読む
+    const auto wide = decode_ini_text(text, code_page, 0);
+    return PreparedIniFile(false, wide ? make_ini_reading_copy(*wide) : nullptr);
+}
+#endif
+
 /*!
  * @brief Load the "prefs" for a single term
  */
-static void load_prefs_aux(int i)
+static void load_prefs_aux(int i, const char *ini_file)
 {
     term_data *td = &data[i];
     GAME_TEXT sec_name[128];
     wsprintfA(sec_name, "Term-%d", i);
-    const auto &str_ini_file = path_ini_file.string();
-    const auto *ini_file = str_ini_file.data();
     if (i > 0) {
         td->visible = (GetPrivateProfileIntA(sec_name, "Visible", td->visible, ini_file) != 0);
     }
@@ -509,7 +712,13 @@ static void load_prefs_aux(int i)
  */
 static void load_prefs()
 {
+#ifdef JP
+    const auto prepared_ini = prepare_utf16_ini_file(path_ini_file);
+    is_ini_utf16 = prepared_ini.is_utf16;
+    const auto &str_ini_file = (prepared_ini.reading_copy ? prepared_ini.reading_copy->get_path() : path_ini_file).string();
+#else
     const auto &str_ini_file = path_ini_file.string();
+#endif
     const auto *ini_file = str_ini_file.data();
     arg_graphics = (byte)GetPrivateProfileIntA("Angband", "Graphics", enum2i(graphics_mode::GRAPHICS_NONE), ini_file);
     arg_bigtile = (GetPrivateProfileIntA("Angband", "Bigtile", false, ini_file) != 0);
@@ -536,7 +745,7 @@ static void load_prefs()
 
     keep_subwindows = (GetPrivateProfileIntA("Angband", "KeepSubwindows", 0, ini_file) != 0);
     for (int i = 0; i < MAX_TERM_DATA; ++i) {
-        load_prefs_aux(i);
+        load_prefs_aux(i, ini_file);
     }
 }
 
@@ -1157,61 +1366,47 @@ static errr term_text_win(int x, int y, int n, TERM_COLOR a, concptr s)
     rc.top += ((td->tile_hgt - td->font_hgt) / 2);
     rc.bottom = rc.top + td->font_hgt;
 
-    for (int i = 0; i < n; i++) {
+    // s は n マスの文字を並べた文字列で、2 マスの文字 (多バイト文字) は文字全体が 1 度だけ現れる。
+    // 英語版では s は n バイトだが、日本語版の UTF-8 の多バイト文字は 2〜4 バイトなので n バイト以上になる
 #ifdef JP
-        if (use_bigtile && *(s + i) == "■"[0] && *(s + i + 1) == "■"[1]) {
+    const std::string_view text(s);
+#else
+    const std::string_view text(s, n);
+#endif
+    for (size_t pos = 0; pos < text.length();) {
+        // z-term が文字列を 2 マスの文字に分けるとき (term_queue_chars()) と同じく、先頭バイトで文字の長さを決める (英語版では常に 1)
+        const auto ch = text.substr(pos, mb_char_length_at(text, pos));
+        pos += ch.length();
+        const auto is_wide = ch.length() > 1;
+        if (is_wide) {
             rc.right += td->font_wid;
+        }
+
+        if ((use_bigtile && (ch == "■")) || (ch.front() == 127)) {
             oldBrush = static_cast<HBRUSH>(SelectObject(hdc, myBrush));
             oldPen = static_cast<HPEN>(SelectObject(hdc, GetStockObject(NULL_PEN)));
             Rectangle(hdc, rc.left, rc.top, rc.right + 1, rc.bottom + 1);
             SelectObject(hdc, oldBrush);
             SelectObject(hdc, oldPen);
-            rc.right -= td->font_wid;
-            i++;
-            rc.left += 2 * td->tile_wid;
-            rc.right += 2 * td->tile_wid;
-        } else if (iskanji(*(s + i))) /* 2バイト文字 */
-        {
-            to_wchar wc({ s + i, 2 });
+        } else if (is_wide) {
+            to_wchar wc(ch);
             const auto *buf = wc.wc_str();
-            rc.right += td->font_wid;
             if (buf == NULL) {
-                ExtTextOutA(hdc, rc.left, rc.top, ETO_CLIPPED, &rc, s + i, 2, NULL);
+                ExtTextOutA(hdc, rc.left, rc.top, ETO_CLIPPED, &rc, ch.data(), static_cast<UINT>(ch.length()), NULL);
             } else {
                 ExtTextOutW(hdc, rc.left, rc.top, ETO_CLIPPED, &rc, buf, wcslen(buf), NULL);
             }
+        } else {
+            ExtTextOutA(hdc, rc.left, rc.top, ETO_CLIPPED, &rc, ch.data(), 1, NULL);
+        }
+
+        if (is_wide) {
             rc.right -= td->font_wid;
-            i++;
-            rc.left += 2 * td->tile_wid;
-            rc.right += 2 * td->tile_wid;
-        } else if (*(s + i) == 127) {
-            oldBrush = static_cast<HBRUSH>(SelectObject(hdc, myBrush));
-            oldPen = static_cast<HPEN>(SelectObject(hdc, GetStockObject(NULL_PEN)));
-            Rectangle(hdc, rc.left, rc.top, rc.right + 1, rc.bottom + 1);
-            SelectObject(hdc, oldBrush);
-            SelectObject(hdc, oldPen);
-            rc.left += td->tile_wid;
-            rc.right += td->tile_wid;
-        } else {
-            ExtTextOutA(hdc, rc.left, rc.top, ETO_CLIPPED, &rc, s + i, 1, NULL);
-            rc.left += td->tile_wid;
-            rc.right += td->tile_wid;
         }
-#else
-        if (*(s + i) == 127) {
-            oldBrush = static_cast<HBRUSH>(SelectObject(hdc, myBrush));
-            oldPen = static_cast<HPEN>(SelectObject(hdc, GetStockObject(NULL_PEN)));
-            Rectangle(hdc, rc.left, rc.top, rc.right + 1, rc.bottom + 1);
-            SelectObject(hdc, oldBrush);
-            SelectObject(hdc, oldPen);
-            rc.left += td->tile_wid;
-            rc.right += td->tile_wid;
-        } else {
-            ExtTextOutA(hdc, rc.left, rc.top, ETO_CLIPPED, &rc, s + i, 1, NULL);
-            rc.left += td->tile_wid;
-            rc.right += td->tile_wid;
-        }
-#endif
+
+        const auto cells = is_wide ? 2 : 1;
+        rc.left += cells * td->tile_wid;
+        rc.right += cells * td->tile_wid;
     }
 
     rc.left = rc_start.left;
@@ -2396,6 +2591,46 @@ static bool handle_window_resize(term_data *td, UINT uMsg, WPARAM wParam, LPARAM
 }
 
 /*!
+ * @brief WM_CHAR で受け取った文字を、内部の文字コードにしてキー入力に積む
+ * @param wc 受け取った文字 (UTF-16 の 1 単位)
+ * @details 日本語版 (内部の文字コードは UTF-8) では、サロゲートペアの文字 (絵文字など) が上位と下位の 2 回の WM_CHAR に分かれて届く。
+ * 上位サロゲートを覚えておき、続く下位サロゲートと合わせて変換する (片方だけでは UTF-8 にできない)。
+ * 英語版では、サロゲートペアの文字はどのみち変換できないので、これまでどおり 1 単位ずつ変換する。
+ * キーダウンで処理したキーの WM_CHAR (term_no_press) は捨てる。
+ */
+static void keypress_wm_char(WCHAR wc)
+{
+#ifdef JP
+    // 覚えていた上位サロゲートは、この文字が対になる下位サロゲートでなければ捨てる
+    static WCHAR high_surrogate = L'\0';
+    const auto prev_high_surrogate = std::exchange(high_surrogate, L'\0');
+#endif
+    if (term_no_press) {
+        term_no_press = false;
+        return;
+    }
+
+#ifdef JP
+    if (IS_HIGH_SURROGATE(wc)) {
+        high_surrogate = wc;
+        return;
+    }
+
+    if (IS_LOW_SURROGATE(wc)) {
+        // 対になる上位サロゲートの無い下位サロゲートは UTF-8 にできない (U+FFFD になる) ので捨てる
+        if (prev_high_surrogate != L'\0') {
+            const WCHAR pair[] = { prev_high_surrogate, wc, L'\0' };
+            term_keypress(to_multibyte(pair).c_str());
+        }
+
+        return;
+    }
+#endif
+    const WCHAR str[] = { wc, L'\0' };
+    term_keypress(to_multibyte(str).c_str());
+}
+
+/*!
  * @brief メインウインドウ用ウインドウプロシージャ
  */
 static LRESULT PASCAL angband_window_procedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -2446,12 +2681,7 @@ static LRESULT PASCAL angband_window_procedure(HWND hWnd, UINT uMsg, WPARAM wPar
     }
     case WM_CHAR: {
         // wParam is WCHAR because using RegisterClassW
-        if (term_no_press) {
-            term_no_press = false;
-        } else {
-            WCHAR wc[2] = { (WCHAR)wParam, '\0' };
-            term_keypress(to_multibyte(wc).c_str());
-        }
+        keypress_wm_char(static_cast<WCHAR>(wParam));
         return 0;
     }
     case WM_LBUTTONDOWN: {
@@ -2477,19 +2707,9 @@ static LRESULT PASCAL angband_window_procedure(HWND hWnd, UINT uMsg, WPARAM wPar
         mouse_down = false;
         paint_rect = false;
 
-#ifdef JP
-        int sz = (dx + 3) * dy;
-#else
-        int sz = (dx + 2) * dy;
-#endif
-        const auto window_size = GlobalAlloc(GHND, sz + 1);
-        if (window_size == NULL) {
-            return 0;
-        }
-
-        auto global_lock = static_cast<LPSTR>(GlobalLock(window_size));
-        for (auto i = 0; (i < dy) && (global_lock != NULL); i++) {
-            // 選択範囲の端で分断された全角文字は空白になるので、dx バイトになる
+        std::string text;
+        for (auto i = 0; i < dy; i++) {
+            // 選択範囲の端で分断された全角文字は空白になる
             std::string s;
             data[0].t.scr->append_text(ox, oy + i, dx, s);
 
@@ -2500,22 +2720,50 @@ static LRESULT PASCAL angband_window_procedure(HWND hWnd, UINT uMsg, WPARAM wPar
             }
 #endif
             for (const auto c : s) {
-                *global_lock++ = _((c == 127) ? '#' : c, c);
+                text.push_back(_((c == 127) ? '#' : c, c));
             }
             if (dy > 1) {
-                *global_lock++ = '\r';
-                *global_lock++ = '\n';
+                text.append("\r\n");
             }
         }
 
+#ifdef JP
+        // CF_TEXT はシステムのロケールのコードページ (日本語の Windows では CP932) で読まれるので、UTF-16 にして CF_UNICODETEXT で渡す
+        constexpr auto clipboard_format = CF_UNICODETEXT;
+        to_wchar wide_text(text);
+        if (wide_text.wc_str() == nullptr) {
+            // 変換できなければ、クリップボードの今の中身を消さずに残す
+            return 0;
+        }
+
+        const std::wstring_view clipboard_text(wide_text.wc_str());
+#else
+        constexpr auto clipboard_format = CF_TEXT;
+        const std::string_view clipboard_text(text);
+#endif
+        const auto clipboard_size = (clipboard_text.length() + 1) * sizeof(clipboard_text[0]);
+        const auto window_size = GlobalAlloc(GHND, clipboard_size);
+        if (window_size == NULL) {
+            return 0;
+        }
+
+        // 終端の NUL も写す。写せなければ、クリップボードの今の中身を消さずに残す
+        auto *global_lock = GlobalLock(window_size);
+        if (global_lock == NULL) {
+            GlobalFree(window_size);
+            return 0;
+        }
+
+        std::memcpy(global_lock, clipboard_text.data(), clipboard_size);
         GlobalUnlock(window_size);
+
         if (!OpenClipboard(hWnd)) {
             GlobalFree(window_size);
             return 0;
         }
 
         EmptyClipboard();
-        if (SetClipboardData(CF_TEXT, window_size) == NULL) {
+        if (SetClipboardData(clipboard_format, window_size) == NULL) {
             CloseClipboard();
             GlobalFree(window_size);
             return 0;
@@ -2691,12 +2939,7 @@ static LRESULT PASCAL AngbandListProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
     }
     case WM_CHAR: {
         // wParam is WCHAR because using RegisterClassW
-        if (term_no_press) {
-            term_no_press = false;
-        } else {
-            WCHAR wc[2] = { (WCHAR)wParam, '\0' };
-            term_keypress(to_multibyte(wc).c_str());
-        }
+        keypress_wm_char(static_cast<WCHAR>(wParam));
         return 0;
     }
     case WM_NCLBUTTONDOWN: {
@@ -2978,11 +3221,32 @@ static int run_headless_game()
  */
 static int WINAPI game_main(_In_ HINSTANCE hInst)
 {
+#ifdef JP
+    // C ランタイムのナローの文字列 (ctype・mbstowcs など) も内部の文字コードの UTF-8 にする (言語と地域は旧版と同じく日本)
+    if (setlocale(LC_ALL, "ja_JP.UTF-8") == nullptr) {
+        setlocale(LC_ALL, ".UTF-8");
+    }
+#else
     setlocale(LC_ALL, "ja_JP");
+#endif
     hInstance = hInst;
     // コマンドライン引数の解釈中に出力し得る診断メッセージに名前を付けるため、
     // plog()/quit()を呼び得る処理より先に設定する
     program_name = VARIANT_NAME;
+#ifdef JP
+    // ANSI のコードページを UTF-8 にするマニフェストは Windows 10 1903 より前では効かず、
+    // ファイル名や A 版の API の文字列を取り違えるので、起動しない
+    if (GetACP() != CP_UTF8) {
+        if (is_headless_launch_requested()) {
+            attach_console();
+            quit("This version of Hengband requires Windows 10 version 1903 or later.");
+        }
+
+        constexpr auto mes = L"このバージョンの変愚蛮怒は Windows 10 バージョン 1903 以降で動きます。";
+        MessageBoxW(NULL, mes, L"エラー！", MB_ICONEXCLAMATION | MB_OK | MB_ICONSTOP);
+        return 1;
+    }
+#endif
     if (is_already_running()) {
         if (is_headless_launch_requested()) {
             // モーダルダイアログは非対話環境で応答不能のままハングするため、

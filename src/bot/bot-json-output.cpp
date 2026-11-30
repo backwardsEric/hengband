@@ -91,6 +91,7 @@
 #include "tracking/health-bar-tracker.h"
 #include "util/enum-converter.h"
 #include "util/enum-range.h"
+#include "util/int-char-converter.h"
 #include "view/display-characteristic.h"
 #include "view/display-map.h"
 #include "view/display-messages.h"
@@ -109,8 +110,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <nlohmann/json.hpp>
-#include <range/v3/algorithm.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -1356,9 +1357,7 @@ nlohmann::json make_store_json(PlayerType *player_ptr, const StoreScreen &screen
         // current page are selectable, so emit page-relative letters for the
         // current page only. Mirrors display_entry()'s labelling.
         const auto &item = *store.stock[page_top + page_pos];
-        const auto letter = (page_pos < 26)
-                                ? std::string(1, static_cast<char>('a' + page_pos))
-                                : std::string(1, static_cast<char>('A' + (page_pos - 26)));
+        const auto letter = std::string(1, I2AU(page_pos));
         if (is_personal_storage) {
             auto entry = make_item_json(player_ptr, item);
             entry["letter"] = letter;
@@ -1581,8 +1580,7 @@ nlohmann::json calc_exp_to_advance(PlayerType *player_ptr)
         return nullptr;
     }
 
-    const auto &table = PlayerRace(player_ptr).equals(PlayerRaceType::ANDROID) ? player_exp_a : player_exp;
-    return table[player_ptr->lev - 1] * player_ptr->expfact / 100;
+    return calc_next_level_exp(player_ptr->lev, player_ptr->expfact, PlayerRace(player_ptr).equals(PlayerRaceType::ANDROID));
 }
 
 /*!
@@ -2857,12 +2855,12 @@ BotSnapshotFields make_all_bot_snapshot_fields()
  */
 tl::optional<BotSnapshotField> find_bot_snapshot_field(std::string_view name)
 {
-    const auto it = ranges::find(SNAPSHOT_FIELD_NAMES, name);
-    if (it == ranges::end(SNAPSHOT_FIELD_NAMES)) {
+    const auto it = std::ranges::find(SNAPSHOT_FIELD_NAMES, name);
+    if (it == std::ranges::end(SNAPSHOT_FIELD_NAMES)) {
         return tl::nullopt;
     }
 
-    return i2enum<BotSnapshotField>(ranges::distance(ranges::begin(SNAPSHOT_FIELD_NAMES), it));
+    return i2enum<BotSnapshotField>(std::ranges::distance(std::ranges::begin(SNAPSHOT_FIELD_NAMES), it));
 }
 
 /*!
@@ -2985,12 +2983,12 @@ BotScreen make_bot_character_screen()
  */
 tl::optional<BotKnowledgeCategory> find_bot_knowledge_category(int key)
 {
-    const auto it = ranges::find(KNOWLEDGE_MENU_KEYS, key);
-    if (it == ranges::end(KNOWLEDGE_MENU_KEYS)) {
+    const auto it = std::ranges::find(KNOWLEDGE_MENU_KEYS, key);
+    if (it == std::ranges::end(KNOWLEDGE_MENU_KEYS)) {
         return tl::nullopt;
     }
 
-    return i2enum<BotKnowledgeCategory>(ranges::distance(ranges::begin(KNOWLEDGE_MENU_KEYS), it));
+    return i2enum<BotKnowledgeCategory>(std::ranges::distance(std::ranges::begin(KNOWLEDGE_MENU_KEYS), it));
 }
 
 /*!

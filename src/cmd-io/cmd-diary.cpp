@@ -83,9 +83,7 @@ static void do_cmd_erase_diary()
     const auto path = get_diary_path();
     fd_kill(path);
 
-    auto *fff = angband_fopen(path, FileOpenMode::WRITE);
-    if (fff) {
-        angband_fclose(fff);
+    if (open_ofstream(path)) {
         msg_print(_("記録を消去しました。", "deleted record."));
     } else {
         const auto &filename = path.string();

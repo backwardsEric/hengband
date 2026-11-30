@@ -42,7 +42,7 @@ constexpr auto KNOW_HPRATE = 0x02; /*!< 自分の体力ランクを知ってい�
 /*!
  * @brief コマンドライン (-u) で指定できるプレイヤー名の表示幅の上限
  * @details 前の版は名前の欄が 32 バイトで、31 バイトまでの名前が入った。EUC-JP では表示幅とバイト数が一致する
- * (ASCII は 1 桁 1 バイト、全角文字と半角カナは 2 桁 2 バイト) ので、どの文字コードでも前の版と同じ名前が入るよう表示幅で 31 桁とする。
+ * (ASCII は 1 桁 1 バイト、全角文字と半角カナは 2 桁 2 バイト) ので、内部の文字コードが UTF-8 でも前の版と同じ名前が入るよう表示幅で 31 桁とする。
  * 31 桁は UTF-8 で最大 61 バイト (4 バイトの全角文字 15 文字と ASCII 1 文字) なので、名前の欄は 64 バイトにしている。
  */
 constexpr size_t PLAYER_NAME_MAX_WIDTH = 31;
@@ -131,7 +131,6 @@ public:
     TIME_EFFECT tim_levitation{};
     TIME_EFFECT tim_sh_touki{};
     TIME_EFFECT lightspeed{};
-    TIME_EFFECT tsubureru{};
     TIME_EFFECT magicdef{};
     TIME_EFFECT tim_res_nether{}; /* Timed -- Nether resistance */
     TIME_EFFECT tim_res_lite{}; /* Timed -- Lite resistance */
@@ -329,7 +328,7 @@ public:
     BIT_FLAGS esp_unique{};
 
     BIT_FLAGS slow_digest{}; /* Slower digestion */
-    BIT_FLAGS bless_blade{}; //!< 祝福された装備をしている / Blessed by inventory items
+    BIT_FLAGS bless_blade{}; //!< 祝福された装備をしている (善の神・邪の神のどちらの祝福でも) / Blessed by inventory items
     BIT_FLAGS xtra_might{}; /* Extra might bow */
     BIT_FLAGS impact{}; //!< クリティカル率を上げる装備をしている / Critical blows
     BIT_FLAGS earthquake{}; //!< 地震を起こす装備をしている / Earthquake blows
@@ -415,6 +414,7 @@ public:
     bool in_saved_floor() const;
     int calc_life_rating() const;
     bool try_resist_eldritch_horror() const;
+    bool try_saving_throw(int level) const;
 
 private:
     std::shared_ptr<TimedEffects> timed_effects;

@@ -25,6 +25,7 @@
 #include "market/arena-entry.h"
 #include "mind/mind-force-trainer.h"
 #include "mind/mind-ninja.h"
+#include "mind/mind-priest.h"
 #include "monster-floor/monster-lite.h"
 #include "monster-floor/monster-remover.h"
 #include "monster/monster-update.h"
@@ -276,7 +277,7 @@ static void update_bonuses(PlayerType *player_ptr)
     player_ptr->esp_nonliving = has_esp_nonliving(player_ptr);
     player_ptr->esp_unique = has_esp_unique(player_ptr);
     player_ptr->telepathy = has_esp_telepathy(player_ptr);
-    player_ptr->bless_blade = has_bless_blade(player_ptr);
+    player_ptr->bless_blade = has_bless_blade(player_ptr) | has_evil_bless_blade(player_ptr);
     player_ptr->easy_2weapon = has_easy2_weapon(player_ptr);
     player_ptr->down_saving = has_down_saving(player_ptr);
     player_ptr->yoiyami = has_no_ac(player_ptr);
@@ -1079,7 +1080,7 @@ static ACTION_SKILL_POWER calc_device_ability(PlayerType *player_ptr)
  * * 職業と性格とレベルによる追加加算
  * * 変異MUT3_MAGIC_RESによる加算(15 + レベル / 5)
  * * 呪力耐性の装備による加算(30)
- * * 祝福された装備による加算(5 + レベル / 10)
+ * * 祝福された装備 (善の神・邪の神のどちらの祝福でも同じ) による加算(6 + (レベル - 1) / 10)
  * * 賢さによるadj_wis_savテーブル加算
  * * 呪力弱点の装備による減算(-10)
  * * 呪力弱点の装備が強力に呪われているときさらに減算(-20)
@@ -1136,7 +1137,7 @@ static ACTION_SKILL_POWER calc_saving_throw(PlayerType *player_ptr)
         pow = 90 + player_ptr->lev;
     }
 
-    if (player_ptr->tsubureru) {
+    if (player_ptr->effects()->expand().is_active()) {
         pow = 10;
     }
 
@@ -1631,6 +1632,8 @@ static ARMOUR_CLASS calc_to_ac(PlayerType *player_ptr, bool is_real_value)
         return 0;
     }
 
+    const auto effects = player_ptr->effects();
+
     ac += ((int)(adj_dex_ta[player_ptr->stat_index[A_DEX]]) - 128);
 
     switch (player_ptr->mimic_form) {
@@ -1781,7 +1784,7 @@ static ARMOUR_CLASS calc_to_ac(PlayerType *player_ptr, bool is_real_value)
 
     if (player_ptr->ult_res || (pc.samurai_stance_is(SamuraiStanceType::MUSOU))) {
         ac += 100;
-    } else if (player_ptr->tsubureru || player_ptr->shield || player_ptr->magicdef) {
+    } else if (effects->expand().is_active() || player_ptr->shield || player_ptr->magicdef) {
         ac += 50;
     }
 
@@ -2040,8 +2043,7 @@ static short calc_to_damage(PlayerType *player_ptr, INVENTORY_IDX slot, bool is_
 
     damage -= player_ptr->effects()->stun().get_damage_penalty();
     PlayerClass pc(player_ptr);
-    const auto tval = o_ptr->bi_key.tval();
-    if (pc.equals(PlayerClassType::PRIEST) && (o_ptr->get_flags().has_not(TR_BLESSED)) && ((tval == ItemKindType::SWORD) || (tval == ItemKindType::POLEARM))) {
+    if (pc.equals(PlayerClassType::PRIEST) && o_ptr->is_unsuitable_weapon_for_priest(get_priest_blessing(player_ptr))) {
         damage -= 2;
     } else if (pc.equals(PlayerClassType::BERSERKER)) {
         damage += player_ptr->lev / 6;
@@ -2273,7 +2275,7 @@ static short calc_to_hit(PlayerType *player_ptr, INVENTORY_IDX slot, bool is_rea
         }
 
         /* Class penalties */
-        if (pc.equals(PlayerClassType::PRIEST) && (flags.has_not(TR_BLESSED)) && ((tval == ItemKindType::SWORD) || (tval == ItemKindType::POLEARM))) {
+        if (pc.equals(PlayerClassType::PRIEST) && o_ptr->is_unsuitable_weapon_for_priest(get_priest_blessing(player_ptr))) {
             hit -= 2;
         } else if (pc.equals(PlayerClassType::BERSERKER)) {
             hit += player_ptr->lev / 5;
@@ -2775,7 +2777,7 @@ void check_experience(PlayerType *player_ptr)
         dur.request_player_status_recalculation();
         dur.set_flag(StatusRecalculatingFlag::TORCH); // 一時的な発光の明るさもレベルで決まる
     };
-    while ((player_ptr->lev > 1) && (player_ptr->exp < ((android ? player_exp_a : player_exp)[player_ptr->lev - 2] * player_ptr->expfact / 100L))) {
+    while ((player_ptr->lev > 1) && (player_ptr->exp < calc_next_level_exp(player_ptr->lev - 1, player_ptr->expfact, android))) {
         player_ptr->lev--;
         request_level_change_recalculation();
         static constexpr auto flags_mwrf = {
@@ -2790,7 +2792,7 @@ void check_experience(PlayerType *player_ptr)
     bool level_reward = false;
     bool level_mutation = false;
     bool level_inc_stat = false;
-    while ((player_ptr->lev < PY_MAX_LEVEL) && (player_ptr->exp >= ((android ? player_exp_a : player_exp)[player_ptr->lev - 1] * player_ptr->expfact / 100L))) {
+    while ((player_ptr->lev < PY_MAX_LEVEL) && (player_ptr->exp >= calc_next_level_exp(player_ptr->lev, player_ptr->expfact, android))) {
         player_ptr->lev++;
         if (player_ptr->lev > player_ptr->max_plv) {
             player_ptr->max_plv = player_ptr->lev;

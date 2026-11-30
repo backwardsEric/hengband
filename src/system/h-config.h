@@ -19,23 +19,14 @@ constexpr auto MAINTAINER = "echizen@users.sourceforge.jp";
 
 /*
  * @details
- * WindowsはShift-JIS (ひらがなや漢字が全て2バイト/文字)で定義されていることとする.
- * Unix系はEUC (ひらがなや漢字が全て2バイト/文字)で定義されていることとする.
- * これらは、このゲームがUTF系の可変長文字列に非対応であるためである.
+ * 日本語版の内部の文字コードは UTF-8 とする.
  * Unix系は、マルチユーザ対応としてSET_UIDを定義する.
  * フォントやデフォルトのlibパス等も定義する.
  * HAVE_CONFIG_Hは、autoconfによりコンパイラスイッチ「-DHAVE_CONFIG_H」が付加される.
  */
-#ifdef JP
-#define iseuckanji(x) (((unsigned char)(x) >= 0xa1 && (unsigned char)(x) <= 0xfe) || (unsigned char)(x) == 0x8e)
-#endif
 #undef PATH_SEP
 #ifdef _WIN32
   #define PATH_SEP "\\"
-  #ifdef JP
-    #define iskanji(x) ((0x81 <= (unsigned char)(x) && (unsigned char)(x) <= 0x9f) || (0xe0 <= (unsigned char)(x) && (unsigned char)(x) <= 0xfc))
-    #define iskana(x) (((unsigned char)(x) >= 0xA0) && ((unsigned char)(x) <= 0xDF))
-  #endif
 #else
   #define PATH_SEP "/"
   #define SET_UID
@@ -88,18 +79,6 @@ constexpr auto MAINTAINER = "echizen@users.sourceforge.jp";
   #ifdef SAVEFILE_USE_UID
   #undef SAVEFILE_USE_UID
   #endif
-  #endif
-
-  #ifdef JP
-    #ifdef EUC
-      #define iskanji(x) (iseuckanji(x))
-      #define iskana(x) (0)
-    #elif defined(UTF8)
-      /* UTF-8 では文字のバイト数を multibyte-char.h の関数で求めるので、iskanji() は定義しない */
-      #define iskana(x) (0)
-    #else
-      #error Oops! Please define "EUC" or "UTF8" for kanji-code of your system.
-    #endif
   #endif
   
   #ifndef HAVE_CONFIG_H

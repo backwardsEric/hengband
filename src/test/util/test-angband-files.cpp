@@ -1,18 +1,19 @@
 /*!
  * @brief path_build() のテスト
  *
- * Windows 日本語版ではファイル名が Shift_JIS のため、std::filesystem::path へ
- * 渡す前に CP932 → UTF-16 へ変換する。相対パスだけでなく、'\\' 始まりの
- * 早期 return 経路でも同じ変換が必要なことを検証する。
+ * Windows 日本語版では、std::filesystem::path へ渡す前にファイル名を UTF-8 から UTF-16 へ変換する。
+ * 相対パスだけでなく、'\\' 始まりの早期 return 経路でも同じ変換が必要なことを検証する。
  *
- * 2バイト文字のテストデータは16進エスケープで書く (src/test/README.md を参照)。
+ * 多バイト文字のテストデータは16進エスケープで書く (src/test/README.md を参照)。
  *
  * また、Unix 版の path_parse() がパスの先頭の「~」を展開できない場合に、
  * 例外を投げず開けないパスとして扱うことを検証する。
  *
+ * open_ofstream() は、既定では既存のファイルを切り詰め、std::ios::app なら追記することを検証する。
+ *
  * angband_fgets() は、'\0' を含む行をその '\0' で切った1行として返すことを検証する。
  *
- * 内部の文字コードが UTF-8 の構成では、rename_legacy_named_file() が旧版の EUC-JP の名前のファイルを
+ * Unix 系の日本語版では、rename_legacy_named_file() が旧版の EUC-JP の名前のファイルを
  * 今の名前に付け替えることを検証する。
  */
 
@@ -29,48 +30,35 @@
 #include <string_view>
 #include <vector>
 
-#if defined(_WIN32) && defined(JP) && defined(SJIS)
-using namespace test;
-
+#if defined(_WIN32) && defined(JP)
 namespace {
-constexpr std::string_view KANJI_NI = "\x93\xfa"; //!< 日
-constexpr std::string_view KANJI_HON = "\x96\x7b"; //!< 本
+constexpr std::string_view NIHON_UTF8 = "\xe6\x97\xa5\xe6\x9c\xac"; //!< 日本 (UTF-8)
 }
 
-TEST_CASE("path_build appends a Shift_JIS file name as UTF-16 on Windows")
+TEST_CASE("path_build appends a UTF-8 file name as UTF-16 on Windows")
 {
-    const auto file = cat(KANJI_NI, KANJI_HON);
-    const auto built = path_build(std::filesystem::path(L"pref"), file);
+    const auto built = path_build(std::filesystem::path(L"pref"), NIHON_UTF8);
     CHECK(built.filename().wstring() == L"\u65e5\u672c");
 }
 
-TEST_CASE("path_build converts a root-relative Shift_JIS path on the early-return path")
+TEST_CASE("path_build converts a root-relative UTF-8 path on the early-return path")
 {
-    const auto file = cat("\\", KANJI_NI, KANJI_HON, "\\file.prf");
-    const auto built = path_build(std::filesystem::path(L"ignored"), file);
+    const auto built = path_build(std::filesystem::path(L"ignored"), test::cat("\\", NIHON_UTF8, "\\file.prf"));
     CHECK(built.wstring() == L"\\\u65e5\u672c\\file.prf");
 }
 
-TEST_CASE("path_build converts a Shift_JIS path whose second byte is 0x5c")
+TEST_CASE("path_build converts a UTF-8 path when the directory argument is empty")
 {
-    const auto file = cat(DAME_SO, ".prf");
-    const auto built = path_build(std::filesystem::path(L"pref"), file);
-    CHECK(built.filename().wstring() == L"\u30bd.prf");
-}
-
-TEST_CASE("path_build converts a Shift_JIS path that is also valid UTF-8")
-{
-    const auto built = path_build(std::filesystem::path(L"pref"), std::string(UTF8_LOOKALIKE));
-    CHECK(built.filename().wstring() == L"\u71ff\u221a\uff41");
-}
-
-TEST_CASE("path_build converts a Shift_JIS path when the directory argument is empty")
-{
-    const auto file = cat(KANJI_NI, KANJI_HON, ".prf");
-    const auto built = path_build({}, file);
+    const auto built = path_build({}, test::cat(NIHON_UTF8, ".prf"));
     CHECK(built.wstring() == L"\u65e5\u672c.prf");
 }
 
+TEST_CASE("std::filesystem::path converts std::string as UTF-8 when the active code page is UTF-8")
+{
+    // 日本語版は、マニフェストで ANSI のコードページを UTF-8 にするので、std::string とパスの変換も UTF-8 で行われる
+    CHECK(std::filesystem::path(std::string(NIHON_UTF8)).wstring() == L"\u65e5\u672c");
+    CHECK(std::filesystem::path(L"\u65e5\u672c").string() == NIHON_UTF8);
+}
 #endif
 
 #ifndef _WIN32
@@ -98,6 +86,11 @@ TEST_CASE("path_parse returns a path without a leading tilde as is")
 TEST_CASE("angband_fopen fails without throwing for a user that does not exist")
 {
     CHECK(angband_fopen(PATH_OF_NO_SUCH_USER, FileOpenMode::READ) == nullptr);
+}
+
+TEST_CASE("open_ofstream fails without throwing for a user that does not exist")
+{
+    CHECK_FALSE(open_ofstream(PATH_OF_NO_SUCH_USER).is_open());
 }
 #endif
 
@@ -152,7 +145,15 @@ TEST_CASE("angband_fgets keeps empty lines and the last line without a newline")
     CHECK(read_all_lines("abc\n\nxyz") == std::vector<std::string>{ "abc", "", "xyz" });
 }
 
-#if defined(JP) && defined(UTF8)
+#ifdef JP
+TEST_CASE("angband_fgets replaces a wave dash and a minus sign with the fullwidth forms used in the game data")
+{
+    // 波ダッシュ (〜 U+301C)・マイナス記号 (− U+2212) を、全角チルダ (～ U+FF5E)・全角ハイフンマイナス (－ U+FF0D) にする
+    CHECK(read_all_lines("a\xe3\x80\x9c\xe2\x88\x92\n"sv) == std::vector<std::string>{ "a\xef\xbd\x9e\xef\xbc\x8d" });
+}
+#endif
+
+#if defined(JP) && !defined(_WIN32)
 using namespace test;
 
 // テストのファイルは、同時に走るほかのテストと重ならない一時ディレクトリ (TemporaryJsonFiles) に作る
@@ -246,3 +247,37 @@ TEST_CASE("path_build_inheriting_legacy_name returns the renamed path of a file 
     CHECK(path_build_inheriting_legacy_name(dir.directory, "picktype.prf") == path_build(dir.directory, "picktype.prf"));
 }
 #endif
+
+namespace {
+/*!
+ * @brief ファイルの中身をそのまま読む
+ * @param path ファイルのパス
+ * @return ファイルの中身
+ */
+std::string read_text_file(const std::filesystem::path &path)
+{
+    std::ifstream ifs(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+}
+}
+
+TEST_CASE("open_ofstream truncates the file by default and appends with std::ios::app")
+{
+    const test::TemporaryJsonFiles dir;
+    const auto path = dir.directory / "output.txt";
+    dir.write_raw(path.filename(), "old");
+
+    {
+        auto ofs = open_ofstream(path);
+        REQUIRE(ofs.is_open());
+        ofs << "first";
+    }
+    CHECK(read_text_file(path) == "first");
+
+    {
+        auto ofs = open_ofstream(path, std::ios::app);
+        REQUIRE(ofs.is_open());
+        ofs << "second";
+    }
+    CHECK(read_text_file(path) == "firstsecond");
+}
