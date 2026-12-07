@@ -37,8 +37,7 @@
 
 typedef struct GrafModeParserState {
     graphics_mode* list;
-    char* file_name;
-    int dir_len;
+    std::filesystem::path *file_name;
     int line_no;
     int stage;
     errr result;
@@ -57,22 +56,22 @@ static int check_last_mode(GrafModeParserState* pgps) {
     if ((pgps->stage & GFPARSE_HAVE_DIR) == 0) {
 	result = 1;
 	msg_print("no directory set for tile set, {}, in {}",
-		   pgps->list->menuname, pgps->file_name);
+		   pgps->list->menuname, pgps->file_name->string());
     }
     if ((pgps->stage & GFPARSE_HAVE_SIZE) == 0) {
 	result = 1;
 	msg_print("no size set for tile set, {}, in {}",
-		   pgps->list->menuname, pgps->file_name);
+		   pgps->list->menuname, pgps->file_name->string());
     }
     if ((pgps->stage & GFPARSE_HAVE_PREF) == 0) {
 	result = 1;
 	msg_print("no preference file for tile set, {}, in {}",
-		   pgps->list->menuname, pgps->file_name);
+		   pgps->list->menuname, pgps->file_name->string());
     }
     if ((pgps->stage & GFPARSE_HAVE_GRAF) == 0) {
 	result = 1;
 	msg_print("no graf string set for tile set, {}, in {}",
-		   pgps->list->menuname, pgps->file_name);
+		   pgps->list->menuname, pgps->file_name->string());
     }
     return result;
 }
@@ -110,7 +109,7 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 	offset += 5;
     } else {
         msg_print("Unexpected data at line {} of {}", pgps->line_no,
-		   pgps->file_name);
+		   pgps->file_name->string());
 	pgps->result = 1;
 	return;
     }
@@ -130,7 +129,7 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 	    pgps->result = 1;
 	    msg_print("failed memory allocation for tile set"
 		       " information at line {} of {}", pgps->line_no,
-		       pgps->file_name);
+		       pgps->file_name->string());
 	    return;
 	}
 	new_mode->pNext = pgps->list;
@@ -150,13 +149,13 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 	if (pgps->stage == GFPARSE_HAVE_NOTHING) {
 	    pgps->result = 1;
 	    msg_print("values set before tile set name given at line {}"
-		       " of {}", pgps->line_no, pgps->file_name);
+		       " of {}", pgps->line_no, pgps->file_name->string());
 	    return;
 	}
 	if (pgps->stage & stage) {
 	    msg_print("values set more than once for tile set, {}, at line"
 		       " {} of {}", pgps->list->menuname, pgps->line_no,
-		       pgps->file_name);
+		       pgps->file_name->string());
 	}
     }
 
@@ -170,12 +169,14 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 		if (id > 255) {
 		    pgps->result = 1;
 		    msg_print("ID greater than 255 for tile set at line"
-			       " {} of {}", pgps->line_no, pgps->file_name);
+			       " {} of {}", pgps->line_no,
+			       pgps->file_name->string());
 		} else if (id == GRAPHICS_NONE) {
 		    pgps->result = 1;
 		    msg_print("ID of tile set matches value, {}, reserved"
 			       " for no graphics at line {} of {}",
-			       GRAPHICS_NONE, pgps->line_no, pgps->file_name);
+			       GRAPHICS_NONE, pgps->line_no,
+			       pgps->file_name->string());
 		} else {
 		    graphics_mode *mode = pgps->list->pNext;
 
@@ -187,7 +188,7 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 			    pgps->result = 1;
 			    msg_print("ID of tile set at line {} of {}"
 				       " is the same as for tile set {}",
-				       pgps->line_no, pgps->file_name,
+				       pgps->line_no, pgps->file_name->string(),
 				       mode->menuname);
 			    break;
 			}
@@ -199,50 +200,40 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 		if (strlen(line + offset) >= sizeof(pgps->list->menuname)) {
 		    pgps->result = 1;
 		    msg_print("name is too long for tile set at line {}"
-			       " of {}", pgps->line_no, pgps->file_name);
+			       " of {}", pgps->line_no,
+				pgps->file_name->string());
 		} else if (line[offset] == '\0') {
 		    pgps->result = 1;
 		    msg_print("empty name for tile set at line {} of {}",
-			       pgps->line_no, pgps->file_name);
+			       pgps->line_no, pgps->file_name->string());
 		} else {
 		    strcpy(pgps->list->menuname, line + offset);
 		}
 	    } else {
 		pgps->result = 1;
 		msg_print("malformed ID for tile set at line {} of {}",
-			   pgps->line_no, pgps->file_name);
+			   pgps->line_no, pgps->file_name->string());
 	    }
 	}
 	break;
 
     case GFPARSE_HAVE_DIR:
 	{
-	    size_t len = strlen(line + offset);
-	    size_t sep_len = strlen(PATH_SEP);
-
-	    if (len >= sizeof(pgps->list->path) ||
-		len + pgps->dir_len + sep_len >= sizeof(pgps->list->path)) {
-		pgps->result = 1;
-		msg_print("directory name is too long for tile set, {}, at"
-			   " line {} of {}", pgps->list->menuname,
-			   pgps->line_no, pgps->file_name);
-	    } else if (line[offset] == '\0') {
+	    if (line[offset] == '\0') {
 		pgps->result = 1;
 		msg_print("empty directory name for tile set, {}, at line"
 			   " line {} of {}", pgps->list->menuname,
-			   pgps->line_no, pgps->file_name);
+			   pgps->line_no, pgps->file_name->string());
 	    } else {
-		/*
-		 * Temporarily hack the path to list.txt so it is not necessary
-		 * to separately store the base directory for the tile files.
-		 */
-		char chold = pgps->file_name[pgps->dir_len];
-		std::filesystem::path p;
+		std::filesystem::path p = *pgps->file_name;
 
-		pgps->file_name[pgps->dir_len] = '\0';
-		p = path_build(std::filesystem::path(pgps->file_name,
-			std::filesystem::path::native_format), line + offset);
-		pgps->file_name[pgps->dir_len] = chold;
+		(void)p.remove_filename();
+		p = path_build(p, line + offset);
+		if (p.string().length() >= sizeof(pgps->list->path)) {
+		    msg_print("path name is too long for tile set, {}, at"
+			       " line {} of {}", pgps->list->menuname,
+			       pgps->line_no, pgps->file_name->string());
+                }
 		angband_strcpy(pgps->list->path, p.native().data(),
 			sizeof(pgps->list->path));
 	    }
@@ -261,7 +252,7 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 		    pgps->result = 1;
 		    msg_print("zero width for tile set, {}, at line"
 			       " {} of {}", pgps->list->menuname,
-			       pgps->line_no, pgps->file_name);
+			       pgps->line_no, pgps->file_name->string());
 		}
 		if (h > 0) {
 		    pgps->list->cell_height = h;
@@ -269,19 +260,19 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 		    pgps->result = 1;
 		    msg_print("zero height for tile set, {}, at line"
 			       " {} of {}", pgps->list->menuname,
-			       pgps->line_no, pgps->file_name);
+			       pgps->line_no, pgps->file_name->string());
 		}
 		offset += nscan;
 		if (strlen(line + offset) >= sizeof(pgps->list->file)) {
 		    pgps->result = 1;
 		    msg_print("file name is too long for tile set, {},"
 			       " at line {} of {}", pgps->list->menuname,
-			       pgps->line_no, pgps->file_name);
+			       pgps->line_no, pgps->file_name->string());
 		} else if (line[offset] == '\0') {
 		    pgps->result = 1;
 		    msg_print("empty file name for tile set, {}, at line {}"
 			       " of {}", pgps->list->menuname, pgps->line_no,
-			       pgps->file_name);
+			       pgps->file_name->string());
 		} else {
 		    (void) strcpy(pgps->list->file, line + offset);
 		}
@@ -289,7 +280,7 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 		pgps->result = 1;
 		msg_print("malformed dimensions for tile set, {}, at line"
 			   " {} of {}", pgps->list->menuname, pgps->line_no,
-			   pgps->file_name);
+			   pgps->file_name->string());
 	    }
 	}
 	break;
@@ -299,12 +290,12 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 	    pgps->result = 1;
 	    msg_print("preference file name is too long for tile set, {},"
 		       " at line {} of {}", pgps->list->menuname, pgps->line_no,
-		       pgps->file_name);
+		       pgps->file_name->string());
 	} else if (line[offset] == '\0') {
 	    pgps->result = 1;
 	    msg_print("empty preference file name for tile set, {},"
 		       " at line {} of {}", pgps->list->menuname, pgps->line_no,
-		       pgps->file_name);
+		       pgps->file_name->string());
 	} else {
 	    strcpy(pgps->list->pref, line + offset);
 	}
@@ -325,13 +316,13 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 		    msg_print("overdrawMax or overdrawRow is greater than"
 			       " 255 for tile set, {}, at line {} of {}",
 			       pgps->list->menuname, pgps->line_no,
-			       pgps->file_name);
+			       pgps->file_name->string());
 		} else if (enddbl < startdbl) {
 		    pgps->result = 1;
 		    msg_print("overdrawMax less than overdrawRow for tile"
 			       " set, {}, at line {} of {}",
 			       pgps->list->menuname, pgps->line_no,
-			       pgps->file_name);
+			       pgps->file_name->string());
 		} else {
 		    pgps->list->alphablend = (alpha != 0);
 		    pgps->list->overdrawRow = startdbl;
@@ -341,7 +332,7 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 		pgps->result = 1;
 		msg_print("malformed data for tile set, {}, at line {} of"
 			   " {}", pgps->list->menuname, pgps->line_no,
-			   pgps->file_name);
+			   pgps->file_name->string());
 	    }
 	}
 	break;
@@ -351,11 +342,12 @@ static void parse_line(GrafModeParserState* pgps, const char* line) {
 	    pgps->result = 1;
 	    msg_print("graf string is too long for tile set, {}, at line {}"
 		       " of {}", pgps->list->menuname, pgps->line_no,
-		       pgps->file_name);
+		       pgps->file_name->string());
 	} else if (line[offset] == '\0') {
 	    pgps->result = 1;
 	    msg_print("empty graf string for tile set, {}, at line {} of {}",
-		       pgps->list->menuname, pgps->line_no, pgps->file_name);
+		       pgps->list->menuname, pgps->line_no,
+		       pgps->file_name->string());
 	} else {
 	    strcpy(pgps->list->graf, line + offset);
 	}
@@ -376,7 +368,7 @@ static void finish_parse_grafmode(GrafModeParserState* pgps,
      */
     if (transfer_results) {
 	if (pgps->list == 0 || pgps->stage == GFPARSE_HAVE_NOTHING) {
-	    msg_print("no graphics modes in {}", pgps->file_name);
+	    msg_print("no graphics modes in {}", pgps->file_name->string());
 	} else {
 	    if (check_last_mode(pgps) != 0) {
 		transfer_results = 0;
@@ -455,24 +447,16 @@ static void finish_parse_grafmode(GrafModeParserState* pgps,
 
 
 bool init_graphics_modes(void) {
-    char buf[1024];
-    char line[1024];
-    GrafModeParserState gps = { 0, buf, 0, 0, GFPARSE_HAVE_NOTHING, 0 };
-    std::filesystem::path p;
-    FILE *f;
+    GrafModeParserState gps = { 0, 0, 0, GFPARSE_HAVE_NOTHING, 0 };
+    std::filesystem::path p_graf = path_build(ANGBAND_DIR_XTRA, "graf");
+    std::filesystem::path p_file = path_build(p_graf, "list.txt");
+    std::ifstream f = open_ifstream(p_file);
 
-    /* Build the filename */
-    p = path_build(ANGBAND_DIR_XTRA, "graf");
-    angband_strcpy(line, p.native().data(), sizeof(line));
-    gps.dir_len = strlen(line);
-    p = path_build(p, "list.txt");
-    angband_strcpy(buf, p.native().data(), sizeof(buf));
-
-    f = angband_fopen(buf, FileOpenMode::READ);
     if (!f) {
-	msg_print("Cannot open '{}'.", buf);
+	msg_print("Cannot open '{}'.", p_file.string());
 	gps.result = 1;
     } else {
+        gps.file_name = &p_file;
         while (true) {
             const auto line_str = angband_fgets(f);
             if (!line_str) {
@@ -486,7 +470,6 @@ bool init_graphics_modes(void) {
         }
 
 	finish_parse_grafmode(&gps, gps.result == 0);
-	angband_fclose(f);
     }
 
     /* Result */

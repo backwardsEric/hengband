@@ -445,6 +445,7 @@ libhengband_a_SOURCES = \
 	\
 	lore/combat-types-setter.cpp lore/combat-types-setter.h \
 	lore/lore-calculator.cpp lore/lore-calculator.h \
+	lore/lore-output-factory.cpp lore/lore-output-factory.h lore/lore-output.h \
 	lore/lore-util.cpp lore/lore-util.h \
 	lore/magic-types-setter.cpp lore/magic-types-setter.h \
 	lore/monster-lore-snapshot.cpp lore/monster-lore-snapshot.h \
@@ -674,7 +675,7 @@ libhengband_a_SOURCES = \
 	\
 	object-enchant/activation-info-table.cpp object-enchant/activation-info-table.h \
 	object-enchant/dragon-breaths-table.cpp object-enchant/dragon-breaths-table.h \
-	object-enchant/enchanter-base.h \
+	object-enchant/enchanter-base.cpp object-enchant/enchanter-base.h \
 	object-enchant/enchanter-factory.cpp object-enchant/enchanter-factory.h \
 	object-enchant/item-magic-applier.cpp object-enchant/item-magic-applier.h \
 	object-enchant/object-boost.cpp object-enchant/object-boost.h \
@@ -1190,13 +1191,24 @@ EXTRA_libhengband_a_SOURCES = \
 	main-win/main-win-cfg-reader.cpp \
 	main-win/main-win-define.h \
 	main-win/main-win-exception.cpp main-win/main-win-exception.h \
+	main-win/main-win-ini-file.cpp main-win/main-win-ini-file.h \
+	main-win/main-win-initialization.cpp main-win/main-win-initialization.h \
 	main-win/main-win-mci.cpp main-win/main-win-mci.h \
+	main-win/main-win-menu-policy.cpp main-win/main-win-menu-policy.h \
+	main-win/main-win-menu.cpp main-win/main-win-menu.h \
 	main-win/main-win-menuitem.h \
 	main-win/main-win-mmsystem.h \
 	main-win/main-win-music.cpp main-win/main-win-music.h \
+	main-win/main-win-preference.cpp main-win/main-win-preference.h \
 	main-win/main-win-sound.cpp main-win/main-win-sound.h \
+	main-win/main-win-state.cpp main-win/main-win-state.h \
+	main-win/main-win-term-draw.cpp main-win/main-win-term-draw.h \
+	main-win/main-win-term-layout.cpp main-win/main-win-term-layout.h \
+	main-win/main-win-term-window.cpp main-win/main-win-term-window.h \
 	main-win/main-win-term.cpp main-win/main-win-term.h \
 	main-win/main-win-utils.cpp main-win/main-win-utils.h \
+	main-win/main-win-wndproc-decision.cpp main-win/main-win-wndproc-decision.h \
+	main-win/main-win-wndproc.cpp main-win/main-win-wndproc.h \
 	main-win/stack-trace-win.cpp \
 	main-win/wav-reader.cpp main-win/wav-reader.h \
 	main-cap.cpp \
@@ -1230,6 +1242,7 @@ hengband_test_SOURCES = \
 	test/system/quest-list-test-access.h \
 	test/system/spell-info-list-test-access.h \
 	\
+	test/artifact/test-random-art-characteristics.cpp \
 	test/autopick/test-autopick-editor-command.cpp \
 	test/autopick/test-autopick-finder.cpp \
 	test/autopick/test-autopick-reader-writer.cpp \
@@ -1240,6 +1253,8 @@ hengband_test_SOURCES = \
 	test/cmd-action/test-cmd-hissatsu.cpp \
 	test/cmd-item/test-cmd-item.cpp \
 	test/combat/test-ac-damage-reduction.cpp \
+	test/combat/test-shoot.cpp \
+	test/combat/test-slaying.cpp \
 	test/core/test-asking-player.cpp \
 	test/core/test-score-file.cpp \
 	test/core/test-score-util.cpp \
@@ -1295,14 +1310,24 @@ hengband_test_SOURCES = \
 	test/io/test-interpret-pref-file.cpp \
 	test/io/test-macro-configurations-store.cpp \
 	test/io/test-pref-file-expressor.cpp \
+	test/io/test-read-pref-file.cpp \
 	test/io/test-tokenizer.cpp \
 	test/knowledge/test-knowledge-features.cpp \
 	test/load/test-angband-version-comparer.cpp \
 	test/load/test-floor-loader.cpp \
+	test/load/test-load-util.cpp \
 	test/locale/test-character-encoding.cpp \
 	test/locale/test-japanese.cpp \
 	test/locale/test-multibyte-char.cpp \
+	test/lore/test-lore-output-factory.cpp \
 	test/lore/test-monster-lore-snapshot.cpp \
+	test/main-win/ini-file-fixture.h \
+	test/main-win/test-main-win-ini-file.cpp \
+	test/main-win/test-main-win-menu-policy.cpp \
+	test/main-win/test-main-win-preference.cpp \
+	test/main-win/test-main-win-term-draw.cpp \
+	test/main-win/test-main-win-term-layout.cpp \
+	test/main-win/test-main-win-wndproc-decision.cpp \
 	test/main/test-cfg-reader.cpp \
 	test/main/test-music-config.cpp \
 	test/main/test-sound-config.cpp \

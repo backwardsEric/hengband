@@ -552,7 +552,7 @@ static AngbandAudioManager *_sharedManager = nil;
 + (NSMutableDictionary *)setupSoundArraysByEvent
 {
 	std::filesystem::path psound, p;
-	FILE *fff;
+        std::ifstream fff;
 	NSMutableDictionary *arraysByEvent;
 
 	/* Build the "sound" path. */
@@ -560,7 +560,7 @@ static AngbandAudioManager *_sharedManager = nil;
 
 	/* Find and open the config file. */
 	p = path_build(psound, "sound.cfg");
-	fff = angband_fopen(p, FileOpenMode::READ);
+	fff = open_ifstream(p);
 
 	if (!fff) {
 		NSLog(@"The sound configuration file could not be opened");
@@ -715,7 +715,6 @@ static AngbandAudioManager *_sharedManager = nil;
 		}
 		playersByPath = nil;
 	}
-	angband_fclose(fff);
 
 	return arraysByEvent;
 }
@@ -738,7 +737,7 @@ static AngbandAudioManager *_sharedManager = nil;
 		{ NULL, 0, NULL, NULL } /* terminating sentinel */
 	};
 	std::filesystem::path pmusic, p;
-	FILE *fff;
+	std::ifstream fff;
 	NSMutableDictionary *catalog;
 
 	/* Build the "music" path. */
@@ -746,7 +745,7 @@ static AngbandAudioManager *_sharedManager = nil;
 
 	/* Find and open the config file. */
 	p = path_build(pmusic, "music.cfg");
-	fff = angband_fopen(p, FileOpenMode::READ);
+	fff = open_ifstream(p);
 
 	if (!fff) {
 		NSLog(@"The music configuration file could not be opened");
@@ -910,7 +909,6 @@ static AngbandAudioManager *_sharedManager = nil;
 			}
 		}
 	}
-	angband_fclose(fff);
 
 	return catalog;
 }

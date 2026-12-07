@@ -4607,15 +4607,18 @@ static errr Term_wipe_cocoa(TERM_LEN x, TERM_LEN y, int n)
     return 0;
 }
 
-static errr Term_pict_cocoa(TERM_LEN x, TERM_LEN y, int n,
-			    const TERM_COLOR *ap, concptr cp,
-			    const TERM_COLOR *tap, concptr tcp)
+static errr Term_pict_cocoa(TERM_LEN x, TERM_LEN y,
+			    const std::vector<uint8_t> &foreground_attributes,
+			    std::string_view foreground_characters,
+			    const std::vector<uint8_t> &background_attributes,
+			    std::string_view background_characters)
 {
     /* Paranoia: Bail if graphics aren't enabled */
     if (! graphics_are_enabled()) return -1;
 
     AngbandContext* angbandContext =
 	(__bridge AngbandContext*) (game_term->data);
+    int n = static_cast<int>(foreground_attributes.size());
     int step = (use_bigtile) ? 2 : 1;
 
     int alphablend;
@@ -4630,16 +4633,12 @@ static errr Term_pict_cocoa(TERM_LEN x, TERM_LEN y, int n,
     angbandContext.firstTileRow = 0;
     angbandContext.firstTileCol = 0;
 
-    for (int i = x; i < x + n * step; i += step) {
-	TERM_COLOR a = *ap;
-	char c = *cp;
-	TERM_COLOR ta = *tap;
-	char tc = *tcp;
+    for (int i = x, j = 0; i < x + n * step; i += step, j += step) {
+        uint8_t a = foreground_attributes[j];
+        char c = foreground_characters[j];
+        uint8_t ta = background_attributes[j];
+        char tc = background_characters[j];
 
-	ap += step;
-	cp += step;
-	tap += step;
-	tcp += step;
 	if (use_graphics && (a & 0x80) && (c & 0x80)) {
 	    char fgdRow = ((byte)a & 0x7F) % pict_rows;
 	    char fgdCol = ((byte)c & 0x7F) % pict_cols;
@@ -5514,23 +5513,17 @@ static void init_windows(void)
 }
 
 /**
- * Set HFS file type and creator codes on a path
+ * Set HFS file type and creator codes for a savefile's path
  */
-static void cocoa_file_open_hook(const std::filesystem::path &path, const FileOpenType ftype)
+static void cocoa_mark_as_savefile_filetype(const std::filesystem::path &path)
 {
     @autoreleasepool {
 	NSString *pathString = [NSString stringWithUTF8String:path.native().data()];
 	if (pathString)
         {
-	    uint32_t mac_type = 'TEXT';
-            if (ftype == FileOpenType::RAW)
-                mac_type = 'DATA';
-            else if (ftype == FileOpenType::SAVE)
-                mac_type = 'HENG';
-
 	    NSDictionary *attrs =
 		[NSDictionary dictionaryWithObjectsAndKeys:
-			      [NSNumber numberWithUnsignedLong:mac_type],
+			      [NSNumber numberWithUnsignedLong:'HENG'],
 			      NSFileHFSTypeCode,
 			      [NSNumber numberWithUnsignedLong:ANGBAND_CREATOR],
 			      NSFileHFSCreatorCode,
@@ -5706,8 +5699,11 @@ static void cocoa_file_open_hook(const std::filesystem::path &path, const FileOp
 	plog_aux = hook_plog;
 	quit_aux = hook_quit;
 
-	/* Hook in to the file open routine */
-	file_open_hook = cocoa_file_open_hook;
+	/*
+	 * Install hook so savefiles are marked and can be double-clicked to
+	 * open in the game
+	 */
+	mark_as_savefile_filetype_hook = cocoa_mark_as_savefile_filetype;
 
 	/* Initialize file paths */
 	prepare_paths_and_directories();

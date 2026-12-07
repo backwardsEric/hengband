@@ -41,8 +41,8 @@ void Store::increase_item(short i_idx, int item_num)
 }
 
 /*!
- * @brief 店舗のオブジェクト数を削除する
- * @param i_idx 削除したいアイテムのインデックス
+ * @brief 個数が 0 になったアイテムを取り除く
+ * @param i_idx 調べるアイテムのインデックス
  */
 void Store::optimize_item(short i_idx)
 {
@@ -51,6 +51,15 @@ void Store::optimize_item(short i_idx)
         return;
     }
 
+    this->remove_item(i_idx);
+}
+
+/*!
+ * @brief 店舗のアイテムを取り除き、後ろのアイテムを詰める
+ * @param i_idx 取り除くアイテムのインデックス (0 以上 stock_num 未満)
+ */
+void Store::remove_item(short i_idx)
+{
     const auto begin = this->stock.begin();
     std::rotate(begin + i_idx, begin + i_idx + 1, begin + this->stock_num);
     this->stock_num--;
@@ -212,4 +221,13 @@ StoreSaleType Store::get_sale_type() const
 const owner_type &Store::get_owner() const
 {
     return owners.at(this->sale_type).at(this->owner);
+}
+
+/*!
+ * @brief 我が家・博物館で品を重ねるときに、銘と割引を無視して重ねるオプションに従うかを返す
+ * @return 我が家なら従う (博物館では銘と割引が同じ品だけを重ねる)
+ */
+bool Store::allows_stack_force() const
+{
+    return this->sale_type == StoreSaleType::HOME;
 }

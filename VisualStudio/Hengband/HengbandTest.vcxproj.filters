@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="artifact">
+      <UniqueIdentifier>{36af590f-170a-5fc5-ac2b-ca29cab30d03}</UniqueIdentifier>
+    </Filter>
     <Filter Include="autopick">
       <UniqueIdentifier>{6fc1c33a-bcb9-4de8-ac91-81321f97c33c}</UniqueIdentifier>
     </Filter>
@@ -57,6 +60,9 @@
     </Filter>
     <Filter Include="main">
       <UniqueIdentifier>{74de122d-b988-57b6-b73f-44f6c457da10}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="main-win">
+      <UniqueIdentifier>{03168b1b-cd6a-5649-a698-d556d6503297}</UniqueIdentifier>
     </Filter>
     <Filter Include="market">
       <UniqueIdentifier>{c39c00e0-2243-5bfa-a98a-0989f0a30293}</UniqueIdentifier>
@@ -157,6 +163,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\src\stdafx.cpp" />
+    <ClCompile Include="..\..\src\test\artifact\test-random-art-characteristics.cpp">
+      <Filter>artifact</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\src\test\autopick\test-autopick-editor-command.cpp">
       <Filter>autopick</Filter>
     </ClCompile>
@@ -185,6 +194,12 @@
       <Filter>cmd-item</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\test\combat\test-ac-damage-reduction.cpp">
+      <Filter>combat</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\test\combat\test-shoot.cpp">
+      <Filter>combat</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\test\combat\test-slaying.cpp">
       <Filter>combat</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\test\core\test-asking-player.cpp">
@@ -325,6 +340,9 @@
     <ClCompile Include="..\..\src\test\io\test-pref-file-expressor.cpp">
       <Filter>io</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\test\io\test-read-pref-file.cpp">
+      <Filter>io</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\src\test\io\test-tokenizer.cpp">
       <Filter>io</Filter>
     </ClCompile>
@@ -337,6 +355,9 @@
     <ClCompile Include="..\..\src\test\load\test-floor-loader.cpp">
       <Filter>load</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\test\load\test-load-util.cpp">
+      <Filter>load</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\src\test\locale\test-character-encoding.cpp">
       <Filter>locale</Filter>
     </ClCompile>
@@ -346,8 +367,29 @@
     <ClCompile Include="..\..\src\test\locale\test-multibyte-char.cpp">
       <Filter>locale</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\test\lore\test-lore-output-factory.cpp">
+      <Filter>lore</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\src\test\lore\test-monster-lore-snapshot.cpp">
       <Filter>lore</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\test\main-win\test-main-win-ini-file.cpp">
+      <Filter>main-win</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\test\main-win\test-main-win-menu-policy.cpp">
+      <Filter>main-win</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\test\main-win\test-main-win-preference.cpp">
+      <Filter>main-win</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\test\main-win\test-main-win-term-draw.cpp">
+      <Filter>main-win</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\test\main-win\test-main-win-term-layout.cpp">
+      <Filter>main-win</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\test\main-win\test-main-win-wndproc-decision.cpp">
+      <Filter>main-win</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\test\main\test-cfg-reader.cpp">
       <Filter>main</Filter>
@@ -613,6 +655,9 @@
     </ClInclude>
     <ClInclude Include="..\..\src\test\definitions-reader\scoped-reader-state.h">
       <Filter>definitions-reader</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\test\main-win\ini-file-fixture.h">
+      <Filter>main-win</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\test\save\scoped-save-io.h">
       <Filter>save</Filter>

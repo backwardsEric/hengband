@@ -1037,21 +1037,23 @@ void ItemEntity::track_baseitem() const
 /*!
  * @brief アイテムを同一スロットへ重ねることができるかどうかを返す
  * @param other 検証したいアイテムへの参照
+ * @param allow_stack_force 銘と割引を無視して重ねるオプションに従うか (偽ならオプションを無効にしたときと同じに比べる)
  * @return 重ね合わせ可能ならばTRUE
  */
-bool ItemEntity::is_similar(const ItemEntity &other) const
+bool ItemEntity::is_similar(const ItemEntity &other, bool allow_stack_force) const
 {
     const auto total = this->number + other.number;
-    const auto max_num = this->is_similar_part(other);
+    const auto max_num = this->is_similar_part(other, allow_stack_force);
     return (max_num != 0) && (total <= max_num);
 }
 
 /*!
  * @brief 両オブジェクトをスロットに重ね合わせ可能な最大数を返す
  * @param other 検証したいアイテムへの参照
+ * @param allow_stack_force 銘と割引を無視して重ねるオプションに従うか (偽ならオプションを無効にしたときと同じに比べる)
  * @return 重ね合わせ可能なアイテム数
  */
-int ItemEntity::is_similar_part(const ItemEntity &other) const
+int ItemEntity::is_similar_part(const ItemEntity &other, bool allow_stack_force) const
 {
     if (this->bi_id != other.bi_id) {
         return 0;
@@ -1186,11 +1188,11 @@ int ItemEntity::is_similar_part(const ItemEntity &other) const
         return 0;
     }
 
-    if (!stack_force_notes && (this->inscription != other.inscription)) {
+    if (!(allow_stack_force && stack_force_notes) && (this->inscription != other.inscription)) {
         return 0;
     }
 
-    if (!stack_force_costs && (this->discount != other.discount)) {
+    if (!(allow_stack_force && stack_force_costs) && (this->discount != other.discount)) {
         return 0;
     }
 
@@ -1537,10 +1539,11 @@ bool ItemEntity::try_become_artifact(int dungeon_level)
 /*!
  * @brief 両オブジェクトをスロットに重ね合わせる
  * @param other 重ね合わせ元アイテムへの参照
+ * @param allow_stack_force 銘と割引を無視して重ねるオプションに従うか (偽ならオプションを無効にしたときと同じに比べる)
  */
-void ItemEntity::absorb(ItemEntity &other)
+void ItemEntity::absorb(ItemEntity &other, bool allow_stack_force)
 {
-    int max_num = this->is_similar_part(other);
+    int max_num = this->is_similar_part(other, allow_stack_force);
     int total = this->number + other.number;
     int diff = (total > max_num) ? total - max_num : 0;
 
@@ -1578,6 +1581,30 @@ void ItemEntity::absorb(ItemEntity &other)
 
     if (tval == ItemKindType::WAND) {
         this->pval += other.pval * (other.number - diff) / other.number;
+    }
+}
+
+/*!
+ * @brief 重ね合わせられるだけ重ね合わせ、残りを重ね合わせ元に残す
+ * @param other 重ね合わせ元アイテムへの参照。重ね合わせられなかった数が残る
+ * @param allow_stack_force 銘と割引を無視して重ねるオプションに従うか (偽ならオプションを無効にしたときと同じに比べる)
+ * @details 重ね合わせられる (is_similar_part() が 0 でない) が、全部は重ね合わせられないときに呼ぶ。
+ * 重ね合わせ先の個数は重ね合わせられる最大数より少ないこと (1 つも重ね合わせられないと、残す側の充填数が増える)。
+ * 全部を重ね合わせられるときは absorb() を使い、重ね合わせ元のスロットを空ける。
+ * ロッドと魔法棒は、充填数 (とロッドの充填までの時間) のうち残した数の割合の分を重ね合わせ元に残す。
+ */
+void ItemEntity::absorb_partially(ItemEntity &other, bool allow_stack_force)
+{
+    const auto old_num = other.number;
+    const auto remain = this->number + other.number - this->is_similar_part(other, allow_stack_force);
+    this->absorb(other, allow_stack_force);
+    other.number = remain;
+    const auto tval = other.bi_key.tval();
+    if (tval == ItemKindType::ROD) {
+        other.pval = other.pval * remain / old_num;
+        other.timeout = other.timeout * remain / old_num;
+    } else if (tval == ItemKindType::WAND) {
+        other.pval = other.pval * remain / old_num;
     }
 }
 

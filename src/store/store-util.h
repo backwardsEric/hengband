@@ -39,10 +39,12 @@ public:
 
     void increase_item(short i_idx, int item_num);
     void optimize_item(short i_idx);
+    void remove_item(short i_idx);
     void delete_item();
     std::vector<short> collect_same_magic_device_pvals(ItemEntity &item);
     tl::optional<int> carry(ItemEntity &item);
     StoreSaleType get_sale_type() const;
+    bool allows_stack_force() const;
     const owner_type &get_owner() const;
 
 private:
