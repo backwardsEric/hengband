@@ -83,7 +83,7 @@ See `./configure --help` for more information about changing the installation lo
 
 ### Configuring display
 
-When the game is built with Xft, TrueType fonts are used by default. The default fonts of the English version are `monospace-24:lang=en:spacing=90` for the main window and `sans-serif-16:lang=en` for the sub windows.
+When the game is built with Xft, TrueType fonts are used by default. The default fonts of the English version are `monospace:size=24:lang=en:spacing=90` for the main window and `sans:size=12:lang=en` for the sub windows.
 
 With `-- -fb`, or when the game is built without Xft, bitmap fonts are used. The default fonts of the English version are `-*-*-medium-r-normal--24-*-*-*-*-*-iso8859-1` for the main window and `-*-*-medium-r-normal--16-*-*-*-*-*-iso8859-1` for the sub windows.
 
@@ -102,6 +102,10 @@ You can also change other window properties:
  * `ANGBAND_X11_AT_Y_<?>` - Y position of a window
  * `ANGBAND_X11_COLS_<?>` - Width of the window in *half-characters*
  * `ANGBAND_X11_ROWS_<?>` - Height of the window in *half-characters*
+
+A sub-window can be hidden with its close button (closing the main window quits the game). Ctrl+Alt+1 to Ctrl+Alt+7 show or hide sub-windows 1 to 7. A hidden sub-window is shown again at its last position and size while it was not maximized (if that position is now off the screen, the window manager places it). The `-n` option gives the number of windows shown, counted from the first.
+
+Which windows are shown, the fonts, and the size and position of each window are saved in `x11.json` in the user directory (`~/.angband/Hengband` by default) when the game exits, and are used the next time. The environment variables above and the `-n` option take precedence over `x11.json`, and the values in use are saved when the game exits. The font type (`-ft` or `-fb`) is not saved, so give it each time. The TrueType and bitmap font names are saved separately. For a window that is maximized, full-screen, minimized, or shaded, the size and position are not saved, and the earlier values (from the start of the game, or from when the window was last hidden) are kept. For a window entirely off the screen, the size is saved, but the earlier position is kept.
 
 ### Other notes
 

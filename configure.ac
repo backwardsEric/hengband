@@ -282,6 +282,15 @@ AS_IF([test "x$enable_cocoa" != xyes],
           AS_IF([test "x$is_macos" = "xyes"],
               [AC_DEFINE([MACOS_TERMINAL_UTF8], [1], [Enable UTF-8 width fix for macOS terminal])])])])])
 
+dnl ncurses を libncurses(w) と libtinfo(w) に分けてビルドした環境 (freedesktop SDK など) では、
+dnl cbreak() などが libtinfo(w) にあるので、それも合わせてリンクする。
+dnl ワイド版と通常版の libtinfo は別物なので、選んだ ncurses に合うものを探す (ワイド版でも tinfo だけの環境がある)
+if test "$ac_cv_lib_ncursesw_initscr" = yes; then
+  AC_SEARCH_LIBS([cbreak], [tinfow tinfo])
+elif test "$ac_cv_lib_ncurses_initscr" = yes; then
+  AC_SEARCH_LIBS([cbreak], [tinfo])
+fi
+
 AC_CHECK_LIB(iconv, iconv_open)
 
 if test "$use_net" = no; then
@@ -337,7 +346,9 @@ AS_IF([test "$have_x" = yes && test x"$enable_cocoa" != xyes], [
   dnl 実行時に -- -fb / -- -ft でどちらのフォントを使うか選べるので、見つかれば既定で有効にする。
   dnl --enable-xft なら見つからないときに失敗し、指定が無ければ見つからない理由を知らせて無効にする。
   AS_IF([test "x$enable_xft" != "xno"], [
-    PKG_CHECK_MODULES(XFT, [xft],
+    dnl 設定ファイルのフォントのファミリが実在するかを fontconfig に問い合わせるので、fontconfig も直接リンクする
+    dnl FcPatternIter* (値の結び付きを読む) は 2.13.1 から
+    PKG_CHECK_MODULES(XFT, [xft fontconfig >= 2.13.1],
       [AC_DEFINE([USE_XFT], [1], [Use XFT])],
       [AS_IF([test -z "$PKG_CONFIG"],
          [xft_missing="a usable pkg-config was not found"],
