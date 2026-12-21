@@ -4,7 +4,6 @@
 #include "game-option/special-options.h"
 #include "game-option/text-display-options.h"
 #include "inventory/inventory-describer.h"
-#include "inventory/inventory-slot-types.h"
 #include "inventory/inventory-util.h"
 #include "locale/multibyte-char.h"
 #include "lore/monster-lore-snapshot.h"
@@ -26,15 +25,12 @@
 #include "player/player-status.h"
 #include "spell/spells-execution.h"
 #include "system/baseitem/baseitem-service.h"
-#include "system/deferred-update-requests.h"
-#include "system/enums/monrace/monrace-id.h"
 #include "system/enums/terrain/terrain-tag.h"
 #include "system/floor/floor-info.h"
 #include "system/grid-type-definition.h"
 #include "system/item/item-entity.h"
-#include "system/monrace/monrace-definition.h"
+#include "system/monrace/monrace-configs.h"
 #include "system/monster-entity.h"
-#include "system/player-type-definition.h"
 #include "system/terrain/terrain-definition.h"
 #include "system/terrain/terrain-list.h"
 #include "target/target-preparation.h"
@@ -156,9 +152,9 @@ static void print_monster_line(TERM_LEN x, TERM_LEN y, const MonsterEntity &mons
 
     term_addstr(-1, TERM_WHITE, buf);
     term_addstr(-1, TERM_WHITE, " ");
-    term_add_bigch(monrace.symbol_config);
+    term_add_bigch(MonraceConfigs::get_instance().get_symbol(monrace.idx));
 
-    if (monrace.r_tkills && monster.mflag2.has_not(MonsterConstantFlagType::KAGE)) {
+    if (monster.get_apparent_record().has_been_killed() && monster.mflag2.has_not(MonsterConstantFlagType::KAGE)) {
         buf = fmt::format(" {:2}", monrace.level);
     } else {
         buf = " ??";
@@ -242,7 +238,7 @@ static void print_pet_list_oneline(PlayerType *player_ptr, const MonsterEntity &
     }
 
     term_gotoxy(x + 13, y);
-    term_add_bigch(monrace.symbol_config);
+    term_add_bigch(MonraceConfigs::get_instance().get_symbol(monrace.idx));
     term_addstr(-1, TERM_WHITE, " ");
     term_addstr(-1, TERM_WHITE, name);
 

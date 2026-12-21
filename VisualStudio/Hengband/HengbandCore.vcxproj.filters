@@ -1266,6 +1266,9 @@
     <ClCompile Include="..\..\src\load\old\load-v1-7-0.cpp">
       <Filter>load\old</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\load\old\lore-flags-before-v21.cpp">
+      <Filter>load\old</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\src\load\old\monster-loader-savefile50.cpp">
       <Filter>load\old</Filter>
     </ClCompile>
@@ -2806,6 +2809,12 @@
     <ClCompile Include="..\..\src\system\monrace\monrace-allocation.cpp">
       <Filter>system\monrace</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\system\monrace\monrace-config.cpp">
+      <Filter>system\monrace</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\system\monrace\monrace-configs.cpp">
+      <Filter>system\monrace</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\src\system\monrace\monrace-definition.cpp">
       <Filter>system\monrace</Filter>
     </ClCompile>
@@ -2813,6 +2822,9 @@
       <Filter>system\monrace</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\system\monrace\monrace-message.cpp">
+      <Filter>system\monrace</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\system\monrace\monrace-record-knowledge.cpp">
       <Filter>system\monrace</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\system\monrace\monrace-record.cpp">
@@ -3077,6 +3089,15 @@
       <Filter>wizard</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\wizard\wizard-messages.cpp">
+      <Filter>wizard</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\wizard\wizard-monster-modifier.cpp">
+      <Filter>wizard</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\wizard\wizard-monster-timed-effect.cpp">
+      <Filter>wizard</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\src\wizard\wizard-monster-unique.cpp">
       <Filter>wizard</Filter>
     </ClCompile>
     <ClCompile Include="..\..\src\wizard\wizard-player-modifier.cpp">
@@ -4153,6 +4174,9 @@
       <Filter>load\old</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\load\old\load-v1-7-0.h">
+      <Filter>load\old</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\load\old\lore-flags-before-v21.h">
       <Filter>load\old</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\load\old\monster-flag-types-savefile50.h">
@@ -6016,6 +6040,12 @@
     <ClInclude Include="..\..\src\system\monrace\monrace-allocation.h">
       <Filter>system\monrace</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\src\system\monrace\monrace-config.h">
+      <Filter>system\monrace</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\system\monrace\monrace-configs.h">
+      <Filter>system\monrace</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\src\system\monrace\monrace-definition.h">
       <Filter>system\monrace</Filter>
     </ClInclude>
@@ -6135,6 +6165,9 @@
     </ClInclude>
     <ClInclude Include="..\..\src\tracking\lore-tracker.h">
       <Filter>tracking</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\util\abstract-flat-map-wrapper.h">
+      <Filter>util</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\util\abstract-map-wrapper.h">
       <Filter>util</Filter>
@@ -6356,6 +6389,15 @@
       <Filter>wizard</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\wizard\wizard-messages.h">
+      <Filter>wizard</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\wizard\wizard-monster-modifier.h">
+      <Filter>wizard</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\wizard\wizard-monster-timed-effect.h">
+      <Filter>wizard</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\wizard\wizard-monster-unique.h">
       <Filter>wizard</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\wizard\wizard-player-modifier.h">

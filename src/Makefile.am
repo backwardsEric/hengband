@@ -433,6 +433,7 @@ libhengband_a_SOURCES = \
 	load/old/item-loader-savefile50.cpp load/old/item-loader-savefile50.h \
 	load/old/load-v1-5-0.cpp load/old/load-v1-5-0.h \
 	load/old/load-v1-7-0.cpp load/old/load-v1-7-0.h \
+	load/old/lore-flags-before-v21.cpp load/old/lore-flags-before-v21.h \
 	load/old/monster-flag-types-savefile50.h \
 	load/old/monster-loader-savefile50.cpp load/old/monster-loader-savefile50.h \
 	\
@@ -472,8 +473,11 @@ libhengband_a_SOURCES = \
 	main-unix/unix-sound.cpp main-unix/unix-sound.h \
 	main-unix/unix-spawn-player.cpp main-unix/unix-spawn-player.h \
 	main-unix/unix-cfg-reader.cpp \
+	main-unix/x11-font-choice.cpp main-unix/x11-font-choice.h \
+	main-unix/x11-font-size.cpp main-unix/x11-font-size.h \
 	main-unix/x11-gamma-builder.cpp main-unix/x11-gamma-builder.h \
 	main-unix/x11-helper.cpp main-unix/x11-helper.h \
+	main-unix/x11-settings-menu.cpp main-unix/x11-settings-menu.h \
 	main-unix/x11-settings.cpp main-unix/x11-settings.h \
 	main-unix/x11-type-string.cpp main-unix/x11-type-string.h \
 	\
@@ -1062,10 +1066,12 @@ libhengband_a_SOURCES = \
 	system/item/identification-flags.h \
 	\
 	system/monrace/monrace-allocation.cpp system/monrace/monrace-allocation.h \
+	system/monrace/monrace-config.cpp system/monrace/monrace-config.h \
+	system/monrace/monrace-configs.cpp system/monrace/monrace-configs.h \
 	system/monrace/monrace-definition.cpp system/monrace/monrace-definition.h \
 	system/monrace/monrace-list.cpp system/monrace/monrace-list.h \
 	system/monrace/monrace-message.cpp system/monrace/monrace-message.h \
-	system/monrace/monrace-record.cpp system/monrace/monrace-record.h \
+	system/monrace/monrace-record-knowledge.cpp system/monrace/monrace-record.cpp system/monrace/monrace-record.h \
 	system/monrace/monrace-records.cpp system/monrace/monrace-records.h \
 	system/monrace/monrace-service.cpp system/monrace/monrace-service.h \
 	\
@@ -1103,6 +1109,7 @@ libhengband_a_SOURCES = \
 	tracking/health-bar-tracker.cpp tracking/health-bar-tracker.h \
 	tracking/lore-tracker.cpp tracking/lore-tracker.h \
 	\
+	util/abstract-flat-map-wrapper.h \
 	util/abstract-map-wrapper.h \
 	util/abstract-vector-wrapper.h \
 	util/angband-files.cpp util/angband-files.h \
@@ -1175,6 +1182,9 @@ libhengband_a_SOURCES = \
 	wizard/wizard-item-modifier.cpp wizard/wizard-item-modifier.h \
 	wizard/wizard-player-modifier.cpp wizard/wizard-player-modifier.h \
 	wizard/wizard-messages.cpp wizard/wizard-messages.h \
+	wizard/wizard-monster-modifier.cpp wizard/wizard-monster-modifier.h \
+	wizard/wizard-monster-timed-effect.cpp wizard/wizard-monster-timed-effect.h \
+	wizard/wizard-monster-unique.cpp wizard/wizard-monster-unique.h \
 	wizard/wizard-spells.cpp wizard/wizard-spells.h \
 	wizard/wizard-spoiler.cpp wizard/wizard-spoiler.h\
 	wizard/wizard-special-process.cpp wizard/wizard-special-process.h \
@@ -1339,6 +1349,9 @@ hengband_test_SOURCES = \
 	test/locale/test-multibyte-char.cpp \
 	test/lore/test-lore-output-factory.cpp \
 	test/lore/test-monster-lore-snapshot.cpp \
+	test/main-unix/test-x11-font-choice.cpp \
+	test/main-unix/test-x11-font-size.cpp \
+	test/main-unix/test-x11-settings-menu.cpp \
 	test/main-unix/test-x11-settings.cpp \
 	test/main-win/ini-file-fixture.h \
 	test/main-win/test-commandline-win.cpp \
@@ -1398,7 +1411,11 @@ hengband_test_SOURCES = \
 	test/system/baseitem/test-baseitem-list.cpp \
 	test/system/floor/test-floor-info.cpp \
 	test/system/floor/test-town-records.cpp \
+	test/system/monrace/test-monrace-config.cpp \
 	test/system/monrace/test-monrace-definition.cpp \
+	test/system/monrace/test-monrace-record-knowledge.cpp \
+	test/system/monrace/test-monrace-record.cpp \
+	test/system/monrace/test-monrace-service.cpp \
 	test/system/test-quest-list.cpp \
 	test/system/test-dungeon-record.cpp \
 	test/system/test-monster-entity.cpp \
@@ -1434,7 +1451,11 @@ hengband_test_SOURCES = \
 	test/view/test-unique-monrace-lines.cpp \
 	test/window/test-overview-map-cache.cpp \
 	test/window/test-shrunk-overview-map.cpp \
+	test/wizard/test-cmd-wizard.cpp \
 	test/wizard/test-spoiler-util.cpp \
+	test/wizard/test-wizard-monster-modifier.cpp \
+	test/wizard/test-wizard-monster-timed-effect.cpp \
+	test/wizard/test-wizard-monster-unique.cpp \
 	test/wizard/test-wizard-spoiler.cpp
 
 # VPATHビルドでも同じソースツリーの同梱データを参照する。

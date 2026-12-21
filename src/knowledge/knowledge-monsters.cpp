@@ -1,8 +1,6 @@
 /*!
  * @file knowledge-monsters.cpp
  * @brief 既知のモンスターに関する情報を表示する
- * @date 2020/04/24
- * @author Hourier
  * @todo サブルーチン分割を行うと行数が膨れ上がりそう、再分割も検討すべし
  */
 
@@ -17,11 +15,11 @@
 #include "io/temp-file.h"
 #include "knowledge/monster-group-table.h"
 #include "locale/multibyte-char.h"
-#include "lore/lore-util.h"
 #include "monster/monster-describer.h"
 #include "monster/monster-description-types.h"
 #include "pet/pet-util.h"
 #include "system/floor/floor-info.h"
+#include "system/monrace/monrace-configs.h"
 #include "system/monrace/monrace-definition.h"
 #include "system/monrace/monrace-list.h"
 #include "system/monrace/monrace-records.h"
@@ -161,13 +159,17 @@ void do_cmd_knowledge_kill_count(PlayerType *player_ptr)
 
     std::vector<MonraceId> monrace_ids = monraces.get_valid_monrace_ids();
     std::stable_sort(monrace_ids.begin(), monrace_ids.end(), [&monraces](auto x, auto y) { return monraces.order(x, y); });
+    const auto &records = MonraceRecords::get_instance();
     for (const auto monrace_id : monrace_ids) {
         const auto &monrace = monraces.get_monrace(monrace_id);
+        const auto &record = records.get_record(monrace_id);
         if (monrace.kind_flags.has(MonsterKindType::UNIQUE)) {
             if (monrace.is_dead_unique()) {
                 std::string details;
-                if (monrace.defeat_level && monrace.defeat_time) {
-                    details = fmt::format(_(" - レベル{:2} - {}:{:02}:{:02}", " - level {:2} - {}:{:02}:{:02}"), monrace.defeat_level, monrace.defeat_time / (60 * 60), (monrace.defeat_time / 60) % 60, monrace.defeat_time % 60);
+                if (record.has_defeat()) {
+                    const auto defeat_level = record.get_defeat_level();
+                    const auto defeat_time = record.get_defeat_time();
+                    details = fmt::format(_(" - レベル{:2} - {}:{:02}:{:02}", " - level {:2} - {}:{:02}:{:02}"), defeat_level, defeat_time / (60 * 60), (defeat_time / 60) % 60, defeat_time % 60);
                 }
 
                 fmt::println(fff, "     {}{}", monrace.name, details);
@@ -176,7 +178,7 @@ void do_cmd_knowledge_kill_count(PlayerType *player_ptr)
             continue;
         }
 
-        auto this_monster = monrace.r_pkills;
+        const auto this_monster = record.get_witnessed_kills_this_game();
         if (this_monster <= 0) {
             continue;
         }
@@ -215,13 +217,15 @@ static void display_monster_list(int col, int row, int per_page, const std::vect
 {
     const auto is_wizard = AngbandWorld::get_instance().wizard;
     const auto &monraces = MonraceList::get_instance();
+    const auto &records = MonraceRecords::get_instance();
+    auto &monrace_configs = MonraceConfigs::get_instance();
     int i;
     for (i = 0; i < per_page && mon_top + i < static_cast<int>(mon_idx.size()); i++) {
         const auto monrace_id = mon_idx[mon_top + i];
         const auto &monrace = monraces.get_monrace(monrace_id);
         const auto color = ((i + mon_top == mon_cur) ? TERM_L_BLUE : TERM_WHITE);
         c_prt(color, (monrace.name.data()), row + i, col);
-        const auto &symbol_config = monrace.symbol_config;
+        const auto symbol_config = monrace_configs.get_symbol(monrace.idx);
         if (per_page == 1) {
             c_prt(color, fmt::format("{:02x}/{:02x}", symbol_config.color, static_cast<uint8_t>(symbol_config.character)), row + i, (is_wizard || visual_only) ? 56 : 61);
         }
@@ -234,7 +238,13 @@ static void display_monster_list(int col, int row, int per_page, const std::vect
         term_queue_bigchar(use_bigtile ? 69 : 70, row + i, { symbol_config, {} });
         if (!visual_only) {
             if (monrace.kind_flags.has_not(MonsterKindType::UNIQUE)) {
-                put_str(fmt::format("{:5}", monrace.r_pkills), row + i, 73);
+                // プレイヤー行は記録を持たない。記録APIは ID 0 を拒否する。
+                auto witnessed_kills = 0;
+                if (MonraceList::is_valid(monrace_id)) {
+                    witnessed_kills = records.get_record(monrace_id).get_witnessed_kills_this_game();
+                }
+
+                put_str(fmt::format("{:5}", witnessed_kills), row + i, 73);
             } else {
                 const auto is_dead = monrace.is_dead_unique();
                 c_put_str((is_dead ? TERM_L_DARK : TERM_WHITE), (is_dead ? _("死亡", " dead") : _("生存", "alive")), row + i, 74);
@@ -283,9 +293,12 @@ void do_cmd_knowledge_monsters(PlayerType *player_ptr, bool *need_redraw, bool v
     } else {
         monrace_ids.push_back(*direct_r_idx);
         auto &monrace = monraces.get_monrace(*direct_r_idx);
-        auto &symbol_config = monrace.symbol_config;
+        auto symbol = MonraceConfigs::get_instance().get_symbol(monrace.idx);
+        auto color = symbol.color;
+        auto character = symbol.character;
         (void)visual_mode_command('v', &visual_list, browser_rows - 1, wid - (max + 3),
-            &color_top, &character_left, &symbol_config.color, &symbol_config.character, need_redraw);
+            &color_top, &character_left, &color, &character, need_redraw);
+        MonraceConfigs::get_instance().get_config(monrace.idx).set_symbol({ color, character });
     }
 
     mode = visual_only ? MONSTER_LORE_RESEARCH : MONSTER_LORE_NONE;
@@ -300,6 +313,7 @@ void do_cmd_knowledge_monsters(PlayerType *player_ptr, bool *need_redraw, bool v
     auto &tracker = LoreTracker::get_instance();
     const auto is_wizard = AngbandWorld::get_instance().wizard;
     const auto &symbols_cb = DisplaySymbolsClipboard::get_instance();
+    auto &monrace_configs = MonraceConfigs::get_instance();
     while (!flag) {
         if (redraw) {
             clear_from(0);
@@ -365,19 +379,19 @@ void do_cmd_knowledge_monsters(PlayerType *player_ptr, bool *need_redraw, bool v
         const auto key_guide = fmt::format(_("<方向>{}{}{}, ESC", "<dir>{}{}{}, ESC"), (!visual_list && !visual_only) ? _(", 'r'で思い出を見る", ", 'r' to recall") : "", visual_list ? _(", ENTERで決定", ", ENTER to accept") : _(", 'v'でシンボル変更", ", 'v' for visuals"), (symbols_cb.symbol != DisplaySymbol()) ? _(", 'c', 'p'でペースト", ", 'c', 'p' to paste") : _(", 'c'でコピー", ", 'c' to copy"));
         prt(key_guide, hgt - 1, 0);
 
-        DisplaySymbol symbol_dummy;
-        auto *symbol_ptr = &symbol_dummy;
+        tl::optional<MonraceId> edited_monrace_id;
+        DisplaySymbol edited_symbol{};
         if (!monrace_ids.empty()) {
             auto &monrace = monraces.get_monrace(monrace_ids[mon_cur]);
-            symbol_ptr = &monrace.symbol_config;
+            edited_monrace_id = monrace.idx;
+            edited_symbol = monrace_configs.get_symbol(monrace.idx);
             if (!visual_only) {
                 tracker.set_trackee(monrace_ids[mon_cur]);
                 window_stuff(player_ptr);
             }
 
             if (visual_list) {
-                const auto &symbol_config = monrace.symbol_config;
-                place_visual_list_cursor(max + 3, 7, symbol_config.color, symbol_config.character, color_top, character_left);
+                place_visual_list_cursor(max + 3, 7, edited_symbol.color, edited_symbol.character, color_top, character_left);
             } else if (!column) {
                 term_gotoxy(0, 6 + (grp_cur - grp_top));
             } else {
@@ -385,8 +399,14 @@ void do_cmd_knowledge_monsters(PlayerType *player_ptr, bool *need_redraw, bool v
             }
         }
 
+        auto color = edited_symbol.color;
+        auto character = edited_symbol.character;
         char ch = input_key_with_context(InputKind::BROWSER, key_guide);
-        if (visual_mode_command(ch, &visual_list, browser_rows - 1, wid - (max + 3), &color_top, &character_left, &symbol_ptr->color, &symbol_ptr->character, need_redraw)) {
+        if (visual_mode_command(ch, &visual_list, browser_rows - 1, wid - (max + 3), &color_top, &character_left, &color, &character, need_redraw)) {
+            if (edited_monrace_id) {
+                monrace_configs.get_config(*edited_monrace_id).set_symbol({ color, character });
+            }
+
             if (direct_r_idx) {
                 switch (ch) {
                 case '\n':

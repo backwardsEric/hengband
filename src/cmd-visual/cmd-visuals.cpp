@@ -1,3 +1,8 @@
+/*!
+ * @file cmd-visuals.cpp
+ * @brief モンスター、アイテム、地形の表示シンボルを変更する
+ */
+
 #include "cmd-visual/cmd-visuals.h"
 #include "cmd-visual/cmd-draw.h"
 #include "core/asking-player.h"
@@ -21,10 +26,10 @@
 #include "system/baseitem/baseitem-record.h"
 #include "system/baseitem/baseitem-records.h"
 #include "system/item/item-entity.h"
+#include "system/monrace/monrace-configs.h"
 #include "system/monrace/monrace-definition.h"
 #include "system/monrace/monrace-list.h"
 #include "system/player-type-definition.h"
-#include "system/terrain/terrain-definition.h"
 #include "system/terrain/terrain-list.h"
 #include "term/screen-processor.h"
 #include "term/term-color-types.h"
@@ -114,6 +119,7 @@ void do_cmd_visuals(PlayerType *player_ptr)
 
     screen_save();
     const auto initial_filename = fmt::format("{}.prf", player_ptr->base_name);
+    auto &monrace_configs = MonraceConfigs::get_instance();
     while (true) {
         term_clear();
         print_visuals_menu(nullptr);
@@ -146,7 +152,7 @@ void do_cmd_visuals(PlayerType *player_ptr)
                 writer.print(_("\n# モンスターの[色/文字]の設定\n\n", "\n# Monster attr/char definitions\n\n"));
                 for (const auto &[monrace_id, monrace] : MonraceList::get_instance()) {
                     writer.print("# {}\n", monrace->name);
-                    const auto &symbol_config = monrace->symbol_config;
+                    const auto symbol_config = monrace_configs.get_symbol(monrace->idx);
                     writer.print("R:{}:0x{:02X}/0x{:02X}\n\n", enum2i(monrace_id), symbol_config.color, static_cast<uint8_t>(symbol_config.character));
                 }
             });
@@ -231,7 +237,7 @@ void do_cmd_visuals(PlayerType *player_ptr)
                 auto &monrace = monraces.get_monrace(monrace_id);
                 int c;
                 const auto &symbol_definition = monrace.symbol_definition;
-                auto &symbol_config = monrace.symbol_config;
+                const auto symbol_config = monrace_configs.get_symbol(monrace.idx);
                 term_putstr(5, 17, -1, TERM_WHITE, fmt::format(_("モンスター = {}, 名前 = {:<40}", "Monster = {}, Name = {:<40}"), enum2i(monrace_id), str_prefix_by_width(monrace.name, 40)));
                 term_putstr(10, 19, -1, TERM_WHITE, fmt::format(_("初期値  色 / 文字 = {:3} / {:3}", "Default attr/char = {:3} / {:3}"), symbol_definition.color, static_cast<uint8_t>(symbol_definition.character)));
                 term_putstr(40, 19, -1, TERM_WHITE, empty_symbol);
@@ -272,7 +278,7 @@ void do_cmd_visuals(PlayerType *player_ptr)
                         break;
                     }
 
-                    symbol_config.color = *visual_id;
+                    monrace_configs.get_config(monrace.idx).update_color(*visual_id);
                     need_redraw = true;
                     break;
                 }
@@ -282,7 +288,7 @@ void do_cmd_visuals(PlayerType *player_ptr)
                         break;
                     }
 
-                    symbol_config.character = *visual_id;
+                    monrace_configs.get_config(monrace.idx).update_character(*visual_id);
                     need_redraw = true;
                     break;
                 }
@@ -425,7 +431,7 @@ void do_cmd_visuals(PlayerType *player_ptr)
                     tl::optional<short> new_terrain_id;
                     const auto previous_terrain_id = terrain_id;
                     while (true) {
-                        new_terrain_id = input_new_visual_id(ch, terrain_id, static_cast<int>(TerrainList::get_instance().size()));
+                        new_terrain_id = input_new_visual_id(ch, terrain_id, static_cast<int>(terrains.size()));
                         if (!new_terrain_id) {
                             terrain_id = previous_terrain_id;
                             break;

@@ -1,6 +1,6 @@
 /*!
  * @file test-x11-settings.cpp
- * @date 2026/12/12
+ * @date 2026/12/19
  * @author Habu
  * @brief X11 版のウィンドウの設定 (x11.json) の読み書きと重ね合わせのテスト
  * @details X には依存しない。Windows 版では使わないので、Unix 系だけで実行する。
@@ -122,7 +122,7 @@ TEST_CASE("X11 settings file rejects text that is not a settings object")
 {
     CHECK_UNARY_FALSE(X11SettingsFile::parse("{").has_value());
     CHECK_UNARY_FALSE(X11SettingsFile::parse("[]").has_value());
-    CHECK_UNARY_FALSE(X11SettingsFile::parse(R"({ "version": 3 })").has_value());
+    CHECK_UNARY_FALSE(X11SettingsFile::parse(R"({ "version": 5 })").has_value());
     CHECK_UNARY_FALSE(X11SettingsFile::parse(R"({ "version": "1" })").has_value());
     CHECK_UNARY(X11SettingsFile::parse("{}").has_value());
 }
@@ -130,16 +130,21 @@ TEST_CASE("X11 settings file rejects text that is not a settings object")
 TEST_CASE("X11 settings file writes what it reads")
 {
     X11Settings settings;
+    settings.use_truetype = false;
     settings.term_count = 2;
     settings.terms[0] = { .truetype_font = "monospace-24", .cols = 90, .rows = 30, .x = 0, .y = 5, .inner_border_x = 1, .inner_border_y = 1 };
-    settings.terms[1] = { .bitmap_font = "8x16", .rows = 10, .visible = false };
-    settings.terms[2] = { .visible = true };
+    settings.terms[1] = { .bitmap_font = "8x16", .rows = 10, .visible = false, .use_common_font = false };
+    settings.terms[2] = { .visible = true, .use_common_font = true };
+    settings.common_font = { .truetype_font = "sans-12", .bitmap_font = "6x13" };
     const auto text = X11SettingsFile::dump(settings);
     CHECK_UNARY(text.ends_with('\n'));
     CHECK_EQ(text.find("\"cols\": 80"), std::string::npos);
     const auto read = X11SettingsFile::parse(text);
     REQUIRE_UNARY(read.has_value());
+    CHECK_EQ(read->use_truetype, settings.use_truetype);
     CHECK_EQ(read->term_count, settings.term_count);
+    CHECK_EQ(read->common_font.truetype_font, settings.common_font.truetype_font);
+    CHECK_EQ(read->common_font.bitmap_font, settings.common_font.bitmap_font);
     for (int i = 0; i < MAX_TERM_DATA; i++) {
         CAPTURE(i);
         const auto &expected = settings.terms[i];
@@ -153,6 +158,7 @@ TEST_CASE("X11 settings file writes what it reads")
         CHECK_EQ(actual.inner_border_x, expected.inner_border_x);
         CHECK_EQ(actual.inner_border_y, expected.inner_border_y);
         CHECK_EQ(actual.visible, expected.visible);
+        CHECK_EQ(actual.use_common_font, expected.use_common_font);
     }
 }
 
@@ -316,6 +322,54 @@ TEST_CASE("X11 settings overlay takes the position as a pair")
     CHECK_EQ(settings.terms[1].y, tl::make_optional(6));
 }
 
+TEST_CASE("X11 settings file reads the font type")
+{
+    CHECK_EQ(X11SettingsFile::parse(R"({ "font_type": "truetype" })")->use_truetype, tl::make_optional(true));
+    CHECK_EQ(X11SettingsFile::parse(R"({ "font_type": "bitmap" })")->use_truetype, tl::make_optional(false));
+    CHECK_UNARY_FALSE(X11SettingsFile::parse(R"({ "font_type": "xft" })")->use_truetype.has_value());
+    CHECK_UNARY_FALSE(X11SettingsFile::parse(R"({ "font_type": true })")->use_truetype.has_value());
+    CHECK_UNARY_FALSE(X11SettingsFile::parse("{}")->use_truetype.has_value());
+}
+
+TEST_CASE("X11 settings file writes the font type only when it is given")
+{
+    X11Settings settings;
+    CHECK_EQ(X11SettingsFile::dump(settings).find("font_type"), std::string::npos);
+    settings.use_truetype = true;
+    CHECK_NE(X11SettingsFile::dump(settings).find(R"("font_type": "truetype")"), std::string::npos);
+}
+
+TEST_CASE("X11 settings find a font given by an environment variable")
+{
+    CHECK_UNARY_FALSE(X11SettingsResolver::has_environment_font(make_lookup({})));
+    CHECK_UNARY_FALSE(X11SettingsResolver::has_environment_font(make_lookup({ { "ANGBAND_X11_FONT", "" }, { "ANGBAND_X11_ROWS_0", "30" } })));
+    CHECK_UNARY(X11SettingsResolver::has_environment_font(make_lookup({ { "ANGBAND_X11_FONT", "monospace" } })));
+    CHECK_UNARY(X11SettingsResolver::has_environment_font(make_lookup({ { "ANGBAND_X11_FONT_7", "8x16" } })));
+}
+
+TEST_CASE("X11 settings take the font type from the command line, then the file unless a font variable is given")
+{
+    X11Settings file_bitmap;
+    file_bitmap.use_truetype = false;
+    X11Settings command_line_truetype;
+    command_line_truetype.use_truetype = true;
+    const X11Settings none;
+    CHECK_UNARY(X11SettingsResolver::resolve_use_truetype(file_bitmap, command_line_truetype, true, false));
+    CHECK_UNARY_FALSE(X11SettingsResolver::resolve_use_truetype(file_bitmap, none, false, true));
+    CHECK_UNARY(X11SettingsResolver::resolve_use_truetype(file_bitmap, none, true, true));
+    CHECK_UNARY(X11SettingsResolver::resolve_use_truetype(none, none, false, true));
+}
+
+TEST_CASE("X11 settings overlay takes the font type from the upper layer")
+{
+    X11Settings lower;
+    lower.use_truetype = true;
+    X11Settings upper;
+    CHECK_EQ(X11SettingsResolver::overlay(lower, upper).use_truetype, tl::make_optional(true));
+    upper.use_truetype = false;
+    CHECK_EQ(X11SettingsResolver::overlay(lower, upper).use_truetype, tl::make_optional(false));
+}
+
 TEST_CASE("X11 settings file reads a file of the first version")
 {
     const auto settings = X11SettingsFile::parse(R"({ "version": 1, "term_count": 2 })");
@@ -443,6 +497,114 @@ TEST_CASE("X11 settings layout fills the defaults and keeps the main window larg
     CHECK_EQ(sub.x, tl::make_optional(3));
     CHECK_EQ(sub.y, tl::make_optional(4));
     CHECK_EQ(sub.inner_border_y, 2);
+}
+
+TEST_CASE("X11 settings file reads the common font and writes it only when it is given")
+{
+    const auto read = X11SettingsFile::parse(R"({ "common_font": { "truetype_font": "sans-12", "bitmap_font": 1 }, "terms": [ { "use_common_font": "yes" }, { "use_common_font": true } ] })");
+    REQUIRE_UNARY(read.has_value());
+    CHECK_EQ(read->common_font.truetype_font, tl::make_optional<std::string>("sans-12"));
+    CHECK_UNARY_FALSE(read->common_font.bitmap_font.has_value());
+    CHECK_UNARY_FALSE(read->terms[0].use_common_font.has_value());
+    CHECK_EQ(read->terms[1].use_common_font, tl::make_optional(true));
+    CHECK_EQ(X11SettingsFile::dump(X11Settings{}).find("common_font"), std::string::npos);
+}
+
+TEST_CASE("X11 settings overlay takes the common font from the upper layer")
+{
+    X11Settings lower;
+    lower.common_font = { .truetype_font = "sans-12", .bitmap_font = "6x13" };
+    lower.terms[1].use_common_font = true;
+    X11Settings upper;
+    upper.common_font.bitmap_font = "8x16";
+    upper.terms[1].use_common_font = false;
+    const auto overlaid = X11SettingsResolver::overlay(lower, upper);
+    CHECK_EQ(overlaid.common_font.truetype_font, tl::make_optional<std::string>("sans-12"));
+    CHECK_EQ(overlaid.common_font.bitmap_font, tl::make_optional<std::string>("8x16"));
+    CHECK_EQ(overlaid.terms[1].use_common_font, tl::make_optional(false));
+}
+
+TEST_CASE("X11 settings decide which terminals use the common font")
+{
+    const X11TermSettings none;
+    const X11TermSettings own_font{ .bitmap_font = "8x16" };
+    const X11TermSettings uses_common{ .truetype_font = "sans-12", .use_common_font = true };
+    const X11TermSettings not_common{ .use_common_font = false };
+    CHECK_UNARY(X11SettingsResolver::uses_common_font(none, none, false));
+    CHECK_UNARY_FALSE(X11SettingsResolver::uses_common_font(none, none, true));
+    CHECK_UNARY_FALSE(X11SettingsResolver::uses_common_font(own_font, none, false));
+    CHECK_UNARY(X11SettingsResolver::uses_common_font(uses_common, none, true));
+    CHECK_UNARY_FALSE(X11SettingsResolver::uses_common_font(not_common, none, false));
+    CHECK_UNARY_FALSE(X11SettingsResolver::uses_common_font(uses_common, own_font, false));
+}
+
+TEST_CASE("X11 settings file reads the tiles and the sound")
+{
+    const auto settings = X11SettingsFile::parse(R"({ "graphics": "16x16", "bigtile": true, "double_map_size": false, "sound": true, "music": false })");
+    REQUIRE_UNARY(settings.has_value());
+    CHECK_EQ(settings->graphics, tl::make_optional(X11Graphics::ADAM_BOLT));
+    CHECK_EQ(settings->bigtile, tl::make_optional(true));
+    CHECK_EQ(settings->double_map_size, tl::make_optional(false));
+    CHECK_EQ(settings->sound, tl::make_optional(true));
+    CHECK_EQ(settings->music, tl::make_optional(false));
+    CHECK_EQ(X11SettingsFile::parse(R"({ "graphics": "none" })")->graphics, tl::make_optional(X11Graphics::NONE));
+    CHECK_EQ(X11SettingsFile::parse(R"({ "graphics": "8x8" })")->graphics, tl::make_optional(X11Graphics::ORIGINAL));
+    CHECK_EQ(X11SettingsFile::parse(R"({ "graphics": "original32" })")->graphics, tl::make_optional(X11Graphics::ORIGINAL_TERRAIN));
+}
+
+TEST_CASE("X11 settings file ignores tiles and sound of a wrong type or an unknown name")
+{
+    const auto settings = X11SettingsFile::parse(R"({ "graphics": "32x32", "bigtile": 1, "double_map_size": "true", "sound": null, "music": [] })");
+    REQUIRE_UNARY(settings.has_value());
+    CHECK_UNARY_FALSE(settings->graphics.has_value());
+    CHECK_UNARY_FALSE(settings->bigtile.has_value());
+    CHECK_UNARY_FALSE(settings->double_map_size.has_value());
+    CHECK_UNARY_FALSE(settings->sound.has_value());
+    CHECK_UNARY_FALSE(settings->music.has_value());
+    CHECK_UNARY_FALSE(X11SettingsFile::parse(R"({ "graphics": 1 })")->graphics.has_value());
+}
+
+TEST_CASE("X11 settings file writes the tiles and the sound only when they are given")
+{
+    X11Settings settings;
+    const auto empty = X11SettingsFile::dump(settings);
+    CHECK_EQ(empty.find("graphics"), std::string::npos);
+    CHECK_EQ(empty.find("bigtile"), std::string::npos);
+    CHECK_EQ(empty.find("sound"), std::string::npos);
+    for (const auto graphics : { X11Graphics::NONE, X11Graphics::ORIGINAL, X11Graphics::ADAM_BOLT, X11Graphics::ORIGINAL_TERRAIN }) {
+        CAPTURE(static_cast<int>(graphics));
+        settings.graphics = graphics;
+        settings.bigtile = true;
+        settings.double_map_size = true;
+        settings.sound = false;
+        settings.music = true;
+        const auto read = X11SettingsFile::parse(X11SettingsFile::dump(settings));
+        REQUIRE_UNARY(read.has_value());
+        CHECK_EQ(read->graphics, settings.graphics);
+        CHECK_EQ(read->bigtile, settings.bigtile);
+        CHECK_EQ(read->double_map_size, settings.double_map_size);
+        CHECK_EQ(read->sound, settings.sound);
+        CHECK_EQ(read->music, settings.music);
+    }
+}
+
+TEST_CASE("X11 settings overlay takes the tiles and the sound from the upper layer")
+{
+    X11Settings lower;
+    lower.graphics = X11Graphics::ADAM_BOLT;
+    lower.bigtile = true;
+    lower.double_map_size = true;
+    lower.sound = true;
+    lower.music = true;
+    X11Settings upper;
+    upper.graphics = X11Graphics::ORIGINAL;
+    upper.sound = false;
+    const auto settings = X11SettingsResolver::overlay(lower, upper);
+    CHECK_EQ(settings.graphics, tl::make_optional(X11Graphics::ORIGINAL));
+    CHECK_EQ(settings.bigtile, tl::make_optional(true));
+    CHECK_EQ(settings.double_map_size, tl::make_optional(true));
+    CHECK_EQ(settings.sound, tl::make_optional(false));
+    CHECK_EQ(settings.music, tl::make_optional(true));
 }
 
 #endif

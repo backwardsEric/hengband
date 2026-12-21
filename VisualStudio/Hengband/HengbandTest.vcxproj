@@ -132,6 +132,9 @@
     <ClCompile Include="..\..\src\test\locale\test-multibyte-char.cpp" />
     <ClCompile Include="..\..\src\test\lore\test-lore-output-factory.cpp" />
     <ClCompile Include="..\..\src\test\lore\test-monster-lore-snapshot.cpp" />
+    <ClCompile Include="..\..\src\test\main-unix\test-x11-font-choice.cpp" />
+    <ClCompile Include="..\..\src\test\main-unix\test-x11-font-size.cpp" />
+    <ClCompile Include="..\..\src\test\main-unix\test-x11-settings-menu.cpp" />
     <ClCompile Include="..\..\src\test\main-unix\test-x11-settings.cpp" />
     <ClCompile Include="..\..\src\test\main-win\test-commandline-win.cpp" />
     <ClCompile Include="..\..\src\test\main-win\test-main-win-game-start-plan.cpp" />
@@ -198,7 +201,11 @@
     <ClCompile Include="..\..\src\test\system\floor\test-floor-info.cpp" />
     <ClCompile Include="..\..\src\test\system\floor\test-town-records.cpp" />
     <ClCompile Include="..\..\src\test\system\item\test-item-entity.cpp" />
+    <ClCompile Include="..\..\src\test\system\monrace\test-monrace-config.cpp" />
     <ClCompile Include="..\..\src\test\system\monrace\test-monrace-definition.cpp" />
+    <ClCompile Include="..\..\src\test\system\monrace\test-monrace-record-knowledge.cpp" />
+    <ClCompile Include="..\..\src\test\system\monrace\test-monrace-record.cpp" />
+    <ClCompile Include="..\..\src\test\system\monrace\test-monrace-service.cpp" />
     <ClCompile Include="..\..\src\test\system\test-building-type-definition.cpp" />
     <ClCompile Include="..\..\src\test\system\test-deferred-update-requests.cpp" />
     <ClCompile Include="..\..\src\test\system\test-dungeon-record.cpp" />
@@ -235,7 +242,11 @@
     <ClCompile Include="..\..\src\test\view\test-unique-monrace-lines.cpp" />
     <ClCompile Include="..\..\src\test\window\test-overview-map-cache.cpp" />
     <ClCompile Include="..\..\src\test\window\test-shrunk-overview-map.cpp" />
+    <ClCompile Include="..\..\src\test\wizard\test-cmd-wizard.cpp" />
     <ClCompile Include="..\..\src\test\wizard\test-spoiler-util.cpp" />
+    <ClCompile Include="..\..\src\test\wizard\test-wizard-monster-modifier.cpp" />
+    <ClCompile Include="..\..\src\test\wizard\test-wizard-monster-timed-effect.cpp" />
+    <ClCompile Include="..\..\src\test\wizard\test-wizard-monster-unique.cpp" />
     <ClCompile Include="..\..\src\test\wizard\test-wizard-spoiler.cpp" />
   </ItemGroup>
   <ItemGroup>
